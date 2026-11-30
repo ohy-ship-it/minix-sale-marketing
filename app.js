@@ -185,6 +185,24 @@ if (creativeBoard) {
     } catch { return []; }
   };
   const knownWrite = (ids) => { try { localStorage.setItem(KNOWN_KEY, JSON.stringify(ids)); } catch { /* 거들기다 */ } };
+  /* **[삭제] 를 누른 주차 · 카드 ID.** 서버는 이 목록에 있는 것만 지운다 (Code.gs weeksPut_).
+     예전에는 '보낸 목록에 없으면 지운 것' 이라, 탭 두 개 · 실패한 저장 뒤 새로고침 · 오래 열어 둔 화면에서
+     저장하면 남의 주차 · 카드가 통째로 사라졌다 (11월 3주차). 보내서 시트가 받으면 비운다.
+     새로고침해도 안 잃게 localStorage 에도 둔다. */
+  const DROP_KEY = 'minix-creative-drops';
+  let drops = (() => {
+    try {
+      const kept = JSON.parse(localStorage.getItem(DROP_KEY) || '{}') || {};
+      return { weeks: Array.isArray(kept.weeks) ? kept.weeks : [], cards: Array.isArray(kept.cards) ? kept.cards : [] };
+    } catch { return { weeks: [], cards: [] }; }
+  })();
+  const dropsWrite = () => { try { localStorage.setItem(DROP_KEY, JSON.stringify(drops)); } catch { /* 거들기다 */ } };
+  const markDrop = (kind, id) => {
+    if (!id || drops[kind].includes(id)) return;
+    drops[kind] = drops[kind].concat(id).slice(-500);
+    dropsWrite();
+  };
+  const isDropped = (kind, id) => drops[kind].includes(id);
   /* 카드는 여럿이 같이 고친다. 이 화면이 시트에서 **마지막으로 받은 카드의 모습**을 둔다 (base).
      저장할 때 같이 보내면 서버가 칸마다 견줘, 이 사람이 안 고친 칸은 시트(남이 고친) 것을 지킨다.
      견주는 셈은 Code.gs weeksMergeValue_ 와 같다 — 한쪽을 고치면 다른 쪽도 고칠 것. */
@@ -320,12 +338,20 @@ if (creativeBoard) {
      (보낸 모습 sent 를 base 로 놓고 같은 셈으로 견준다). */
   const takeMerged = (sent, merged) => {
     if (!Array.isArray(merged)) { cardBaseWrite(sent); return; }   // 옛 서버 — 보낸 것이 곧 시트다
-    const got = merged.map((one) => ({ id: one.id, rows: (one.rows || []).map(normalize) }));
+    const got = merged.map((one) => ({ id: one.id, year: one.year, month: one.month, week: one.week,
+      rows: (one.rows || []).map(normalize) }));
     const sentById = new Map(sent.flatMap((one) => one.rows.map((row) => [row.id, row])));
     let changed = false;
-    got.forEach((there) => {
+    got.forEach((there, at) => {
       const week = weeks.find((one) => one.id === there.id);
-      if (!week) return;   // 그 사이 이 화면에서 지운 주차
+      if (!week) {
+        /* 이 화면에 없는 주차를 시트가 남겨 두었다 (남이 만든 주차 · 이 화면이 놓친 주차).
+           [삭제] 를 누른 것이 아니면 받아 들인다 — 다음 저장에서 빠뜨려 지우는 일이 없게. */
+        if (isDropped('weeks', there.id) || !there.month) return;
+        weeks.splice(Math.min(at, weeks.length), 0, normalizeWeek(there));
+        changed = true;
+        return;
+      }
       const byId = new Map(there.rows.map((row) => [row.id, row]));
       const out = [];
       week.rows.forEach((now) => {
@@ -347,11 +373,15 @@ if (creativeBoard) {
       week.rows = out;
     });
     cardBaseWrite(got);
+    /* 위에서 week.rows 를 **새 배열로 바꿨다.** 보드(rows)는 꼭 새 배열을 다시 쥐어야 한다.
+       예전에는 바뀐 것이 없으면(대부분의 저장) 여기서 그냥 돌아가, 보드가 옛 배열을 쥔 채 남았다.
+       그 뒤 [+ 새로 만들기] 로 넣은 카드는 옛 배열에만 들어가 화면에는 보이는데 저장 · 캐시에서
+       빠졌고, 새로고침하면 사라졌다 (11/4 v321 부터 — '카드가 자주 사라진다' 의 큰 원인). */
+    const open = currentWeek();
+    if (open) rows = open.rows;
     if (!changed) return;
     weekCache();
-    const open = currentWeek();
     if (open) {
-      rows = open.rows;
       renderBoard();
       // 적고 있는 칸이 있으면 상세창은 다시 그리지 않는다 (글자가 끊긴다). 고친 값은 카드에 이미 들어 있다.
       if (openId && !peek.contains(document.activeElement)) renderPeek();
@@ -376,9 +406,16 @@ if (creativeBoard) {
     const baseIds = Object.keys(cardBase);
     const baseCards = {};   // 보낸 것과 같은 카드는 안 보낸다 (그 카드는 보낸 것이 곧 base)
     baseIds.forEach((id) => { if (!same(sentById.get(id), cardBase[id])) baseCards[id] = cardBase[id]; });
-    const mine = askSheet({ action: 'weeksPut', weeks: sent, base: knownRead(), baseIds, baseCards, by: '' })
+    const sentDrops = { weeks: drops.weeks.slice(), cards: drops.cards.slice() };
+    const mine = askSheet({ action: 'weeksPut', weeks: sent, base: knownRead(), baseIds, baseCards, drops: sentDrops, by: '' })
       .then((body) => {
-        knownWrite(sent.map((one) => one.id));   // 시트가 이제 이 주차들을 안다
+        // 시트가 받은 삭제는 목록에서 뺀다 (보내는 사이에 새로 누른 것은 남는다)
+        drops = {
+          weeks: drops.weeks.filter((id) => !sentDrops.weeks.includes(id)),
+          cards: drops.cards.filter((id) => !sentDrops.cards.includes(id)),
+        };
+        dropsWrite();
+        knownWrite(((body && body.weeks) || sent).map((one) => one.id));   // 시트가 이제 이 주차들을 안다
         takeMerged(sent, body && body.weeks);
         const at = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
         const theirs = (body && (body.merged || 0) + (body.revived || 0)) || 0;
@@ -415,7 +452,17 @@ if (creativeBoard) {
     } catch { /* 아직 상세창이 없다 */ }
   };
 
+  /* 보드가 쥔 배열(rows)이 열린 주차의 배열과 갈라져 있으면 다시 붙인다 — 보드에만 있는 카드는
+     주차로 옮겨 담는다. 갈라진 채 저장하면 보드에만 있는 카드가 시트 · 캐시에서 빠진다. */
+  const reattachRows = () => {
+    const open = currentWeek();
+    if (!open || open.rows === rows) return;
+    rows.forEach((row) => { if (!open.rows.some((one) => one.id === row.id)) open.rows.push(row); });
+    rows = open.rows;
+  };
+
   const save = () => {
+    reattachRows();
     weekCache();
     if (weekSaveWait) window.clearTimeout(weekSaveWait);
     weekNote = '저장 중…';
@@ -448,15 +495,44 @@ if (creativeBoard) {
   const pullWeeks = (mine) => flushWeeks()
     .then(() => askSheet({ action: 'weeksGet' }))
     .then((body) => {
-      const got = (body.weeks || []).map(normalizeWeek);
+      // raw = 시트에 있는 그대로. 받은 기록(known · cardBase)은 이것으로 적는다 —
+      // 아래에서 got 에 살려 넣는 카드는 아직 시트에 없으니 '받은 카드' 로 적으면 안 된다
+      // (적으면 서버가 '남이 지운 카드' 로 보고 지운다).
+      const raw = (body.weeks || []).map(normalizeWeek);
+      const got = raw.map((one) => ({ ...one, rows: one.rows.slice() }));
       const first = !weekPulled;
       weekPulled = true;
       let push = false;
       let told = false;   // 없어진 주차를 이미 알렸나 (아래 기본 알림이 그 말을 덮지 않게)
+      /* 아직 시트에 못 보낸 [삭제] 가 있으면 시트 것에서도 빼 두고 다시 보낸다
+         (안 그러면 지운 것이 되살아난 것처럼 보인다). */
+      const pending = drops.weeks.length + drops.cards.length > 0;
+      for (let at = got.length - 1; at >= 0; at -= 1) {
+        if (isDropped('weeks', got[at].id)) got.splice(at, 1);
+        else got[at].rows = got[at].rows.filter((row) => !isDropped('cards', row.id));
+      }
+      if (pending) push = true;
+      /* **시트에 한 번도 못 올라간 카드는 버리지 않는다.** 저장이 실패한 채(로그인 만료 · 네트워크)
+         새로고침하면, 시트 것으로 바꿔 그리면서 그 카드가 말없이 사라졌다.
+         시트에서 받은 적 있는 카드(cardBase)가 시트에 없으면 남이 지운 것이라 따른다. */
+      const gotIds = new Set(got.flatMap((one) => one.rows.map((row) => row.id)));
+      let rescued = 0;
+      weeks.forEach((old) => {
+        const there = got.find((one) => one.id === old.id);
+        if (!there) return;
+        old.rows.forEach((row) => {
+          if (gotIds.has(row.id) || cardBase[row.id] || isDropped('cards', row.id)) return;
+          there.rows.push(row);
+          gotIds.add(row.id);
+          rescued += 1;
+        });
+      });
+      if (rescued) push = true;
       if (first && !mine) {
         const sameWeek = (a, b) => a.year === b.year && a.month === b.month && a.week === b.week;
         const known = knownRead();
         const onlyHere = weeks.filter((one) => {
+          if (isDropped('weeks', one.id)) return false;               // 이 화면에서 지운 주차
           if (known.includes(one.id)) return false;                    // 시트가 알던 주차 — 남이 지운 것이다
           if (got.some((there) => there.id === one.id)) return false;   // 시트에 이미 있다
           /* 년 · 월 · 주차가 같은 주차가 시트에 있어도 **카드가 들어 있으면 버리지 않는다.**
@@ -468,15 +544,27 @@ if (creativeBoard) {
         });
         weekBackup();
         weeks = got.concat(onlyHere);
-        push = onlyHere.length > 0;
-        if (push) weekNote = `이 브라우저에만 있던 ${onlyHere.length}개를 시트에 올립니다`;
+        if (onlyHere.length || rescued) {
+          weekNote = `이 브라우저에만 있던 ${onlyHere.length ? `주차 ${onlyHere.length}개` : ''}`
+            + `${onlyHere.length && rescued ? ' · ' : ''}${rescued ? `카드 ${rescued}장` : ''}을 시트에 올립니다`;
+        }
+        push = push || onlyHere.length > 0;
       } else {
-        /* 시트에 없는데 여기에는 카드가 들어 있는 주차. 조용히 지우지 않고 알려 준다 —
-           '적었는데 날아갔다' 는 말이 나오는 자리가 여기다. */
-        const lost = weeks.filter((one) => one.rows.length
+        /* 시트에 없는데 여기에는 카드가 들어 있는 주차.
+           시트에 한 번도 못 올라간 카드가 들어 있으면(저장 실패) 버리지 않고 다시 올린다.
+           시트에서 받은 카드뿐이면 남이 지운 것이라 따르되, 조용히 지우지 않고 알려 준다. */
+        const missing = weeks.filter((one) => one.rows.length && !isDropped('weeks', one.id)
           && !got.some((there) => there.id === one.id));
+        const unsent = missing.filter((one) => one.rows.some((row) => !cardBase[row.id]));
+        const lost = missing.filter((one) => !unsent.includes(one));
         weekBackup();
-        weeks = got;
+        weeks = got.concat(unsent);
+        if (unsent.length) push = true;
+        if (unsent.length || rescued) {
+          weekNote = `시트에 아직 없던 ${unsent.length ? `주차 ${unsent.length}개` : ''}`
+            + `${unsent.length && rescued ? ' · ' : ''}${rescued ? `카드 ${rescued}장` : ''}을 다시 올립니다`;
+          told = true;
+        }
         if (lost.length) {
           weekNote = `시트에 없어 ${lost.length}개 주차(${lost.map(weekName).join(" · ")})를 내렸습니다`
             + ' — 되살리려면 F12 콘솔에서 localStorage.getItem(\'minix-creative-weeks-backup\')';
@@ -484,8 +572,8 @@ if (creativeBoard) {
         }
       }
       weekCache();
-      knownWrite(got.map((one) => one.id));
-      cardBaseWrite(got);
+      knownWrite(raw.map((one) => one.id));
+      cardBaseWrite(raw);
       if (!push && !told) weekNote = weeks.length ? '' : '시트에 주차가 없습니다';
       if (push) save();               // 올려 준다 (save 가 알림도 갈아 준다)
       if (weekList && !weekList.hidden) renderWeekList();
@@ -499,6 +587,44 @@ if (creativeBoard) {
       weekNote = `시트를 못 읽었습니다 — ${reason.message} (이 브라우저에 있던 것으로 보여 줍니다)`;
       if (weekList && !weekList.hidden) renderWeekList();
     });
+
+  /* ── 자동 저장 안전망 ────────────────────────────────────────────────
+     칸을 고치면 0.7초 뒤 저장하지만, 그 저장이 실패하거나(로그인 만료 · 네트워크) 빠지면
+     다시 고치기 전까지 아무도 안 보냈다. 시트와 다른 것이 남아 있으면 20초마다 다시 보낸다.
+     '다르다' = 시트에서 받은 모습(cardBase)과 다른 카드 · 아직 시트에 없는 카드 · 못 보낸 [삭제]. */
+  const unsyncedCount = () => {
+    reattachRows();
+    let count = drops.weeks.length + drops.cards.length;
+    weeks.forEach((week) => week.rows.forEach((row) => { if (!same(row, cardBase[row.id])) count += 1; }));
+    return count;
+  };
+  /* 보냈는데도 같은 수가 남으면(서버가 다르게 돌려주는 칸이 있다) 20초마다 시트 전체를 다시 쓰게 된다.
+     같은 수로 세 번 남으면 5분에 한 번으로 늦춘다. 수가 바뀌면(새로 고쳤다) 다시 20초. */
+  let autoSame = 0;
+  let autoLast = -1;
+  let autoAt = 0;
+  window.setInterval(() => {
+    if (!weekPulled || weekSaveWait || weekSending) return;   // 처음 받기 전 · 이미 저장 중이면 기다린다
+    const count = unsyncedCount();
+    if (!count) { autoSame = 0; autoLast = -1; return; }
+    autoSame = count === autoLast ? autoSame + 1 : 0;
+    autoLast = count;
+    if (autoSame >= 3 && Date.now() - autoAt < 5 * 60 * 1000) return;
+    autoAt = Date.now();
+    sendWeeks();
+  }, 20000);
+  // 탭을 닫거나 다른 데로 가면 모아 둔 저장을 바로 보낸다
+  const flushNow = () => { if (weekSaveWait || (weekPulled && !weekSending && unsyncedCount())) flushWeeks(); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushNow(); });
+  window.addEventListener('pagehide', flushNow);
+  // 아직 시트에 안 간 것이 있으면 닫기 전에 묻는다 (브라우저가 '나가시겠습니까?' 를 띄운다)
+  window.addEventListener('beforeunload', (event) => {
+    // 보내도 안 맞춰지는 칸(autoSame ≥ 3)만 남았으면 묻지 않는다 — 닫을 때마다 묻게 된다
+    if (!weekSaveWait && !weekSending && !(weekPulled && autoSame < 3 && unsyncedCount())) return;
+    flushNow();
+    event.preventDefault();
+    event.returnValue = '';
+  });
 
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
@@ -539,7 +665,11 @@ if (creativeBoard) {
       <button class="back-to-list" type="button"><i data-lucide="chevron-left"></i>주간 목록</button>
       <h2 class="board-title"></h2>
     </div>
-    <div class="notion-toolbar"><button class="new-page-button" type="button"><i data-lucide="plus"></i>요청하기</button></div>`;
+    <div class="notion-toolbar">
+      <label class="creative-search"><i data-lucide="search"></i><input type="search" class="board-search-input"
+        placeholder="이 주차에서 찾기 (이름 · 행사명 · SKU · 매체 · 담당자 · 메모)" autocomplete="off"></label>
+      <button class="new-page-button" type="button"><i data-lucide="plus"></i>요청하기</button>
+    </div>`;
   const filters = document.createElement('div');
   filters.className = 'board-filters';
   boardView.appendChild(filters);
@@ -555,11 +685,32 @@ if (creativeBoard) {
   const active = { owners: [], sku: [] };
   let openId = null;
 
-  const anyFilter = () => FACETS.some((facet) => active[facet.key].length > 0);
-  const visibleRows = () => (anyFilter()
-    ? rows.filter((row) => FACETS.every((facet) => !active[facet.key].length
-      || row[facet.key].some((value) => active[facet.key].includes(value))))
-    : rows);
+  /* ── 검색 ─────────────────────────────────────────────────────────
+     카드의 글자란 글자는 다 본다 (이름 · 행사명 · 상태 · 행사채널 · SKU · 담당자 · 매체 ·
+     메모 · 매체별 메모/갯수 · 날짜). 띄어쓰기 · 대소문자는 가리지 않는다 ('선물 하기' 로도
+     '선물하기' 가 나온다). 낱말을 여럿 적으면 **모두 들어 있는** 카드만 (AND). */
+  const searchKey = (text) => String(text ?? '').toLowerCase().replace(/\s+/g, '');
+  const searchWords = (query) => String(query || '').trim().split(/\s+/).map(searchKey).filter(Boolean);
+  const cardText = (row) => searchKey([
+    row.name, row.event, row.status, row.channel, row.note,
+    ...row.sku, ...row.owners, ...row.media,
+    ...Object.values(row.mediaNotes || {}), ...Object.values(row.mediaCounts || {}),
+    row.eventDate?.start, row.eventDate?.end, row.dueDate?.start, row.dueDate?.end,
+  ].filter((part) => part !== undefined && part !== null).join(' '));
+  const cardMatches = (row, words) => {
+    if (!words.length) return true;
+    const text = cardText(row);
+    return words.every((word) => text.includes(word));
+  };
+  let boardQuery = '';   // 주차 보드 안의 찾기 칸
+
+  const anyFilter = () => FACETS.some((facet) => active[facet.key].length > 0) || searchWords(boardQuery).length > 0;
+  const visibleRows = () => {
+    if (!anyFilter()) return rows;
+    const words = searchWords(boardQuery);
+    return rows.filter((row) => cardMatches(row, words) && FACETS.every((facet) => !active[facet.key].length
+      || row[facet.key].some((value) => active[facet.key].includes(value))));
+  };
 
   const renderTally = (label, icon, tally, colorFor, emptyText = '요청 없음') => {
     const entries = [...tally.entries()];
@@ -892,8 +1043,23 @@ if (creativeBoard) {
     if (chipButton) return toggleFilter(chipButton.dataset.facet, chipButton.dataset.value);
     if (event.target.closest('.filter-clear')) {
       FACETS.forEach((facet) => { active[facet.key] = []; });
+      boardQuery = '';
+      boardSearch.value = '';
       renderBoard();
     }
+  });
+
+  // 주차 보드 찾기 칸 — 칸은 다시 그리지 않으므로 치는 동안 글자가 끊기지 않는다
+  const boardSearch = boardView.querySelector('.board-search-input');
+  boardSearch.addEventListener('input', () => {
+    boardQuery = boardSearch.value;
+    renderBoard();
+  });
+  boardSearch.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !boardSearch.value) return;
+    boardSearch.value = '';
+    boardQuery = '';
+    renderBoard();
   });
 
   // 카드를 오른쪽 클릭하면 복제 · 링크 복사 · 삭제가 뜬다 (카드 밖에서는 브라우저 메뉴 그대로).
@@ -927,6 +1093,7 @@ if (creativeBoard) {
         if (!window.confirm(`'${row.name || '제목 없음'}' 카드를 지울까요?`)) return;
         const gone = rows.findIndex((one) => one.id === row.id);
         if (gone >= 0) rows.splice(gone, 1);
+        markDrop('cards', row.id);
         if (openId === row.id) closePeek();
         save();
         renderBoard();
@@ -1024,6 +1191,7 @@ if (creativeBoard) {
     if (event.target.closest('.peek-delete')) {
       const index = rows.findIndex((entry) => entry.id === row.id);
       if (index >= 0) rows.splice(index, 1);
+      markDrop('cards', row.id);
       closePeek();
       save();
       renderBoard();
@@ -1229,14 +1397,74 @@ if (creativeBoard) {
     ? weeks.filter((week) => WEEK_FACETS.every((facet) => !weekFilter[facet.key].length || weekFilter[facet.key].includes(week[facet.key])))
     : weeks);
 
+  /* ── 모든 주차에서 카드 찾기 ─────────────────────────────────────
+     찾기 칸은 **한 번만 만들어 두고 다시 그리지 않는다** — 목록은 저장 알림이 올 때마다
+     통째로 다시 그려지는데, 칸까지 다시 그리면 치던 글자 · 커서가 날아간다.
+     찾는 말이 있으면 주차 표 대신 걸린 카드 표를 보여 준다. 줄을 누르면 그 주차 · 카드가 열린다. */
+  let weekQuery = '';
+  const weekTop = document.createElement('div');
+  const weekSearchBar = document.createElement('div');
+  weekSearchBar.className = 'week-search';
+  weekSearchBar.innerHTML = `<label class="creative-search"><i data-lucide="search"></i><input type="search" class="week-search-input"
+    placeholder="모든 주차에서 카드 찾기 (이름 · 행사명 · SKU · 매체 · 담당자 · 메모)" autocomplete="off"></label>`;
+  const weekBody = document.createElement('div');
+  weekList.appendChild(weekTop);
+  weekList.appendChild(weekSearchBar);
+  weekList.appendChild(weekBody);
+  const weekSearch = weekSearchBar.querySelector('.week-search-input');
+
+  const searchHits = () => {
+    const words = searchWords(weekQuery);
+    const hits = [];
+    weeks.forEach((week) => week.rows.forEach((row) => {
+      if (cardMatches(row, words)) hits.push({ week, row });
+    }));
+    return hits;
+  };
+  const renderSearchHits = () => {
+    const hits = searchHits();
+    const list = hits.slice(0, 200).map(({ week, row }) => `
+      <tr class="search-hit" data-week="${week.id}" data-card="${row.id}" title="눌러서 이 카드 열기">
+        <td class="search-hit-week">${escapeHtml(weekName(week))}</td>
+        <td class="search-hit-name">${escapeHtml(row.name || '제목 없음')}${row.event ? `<small>${escapeHtml(row.event)}</small>` : ''}</td>
+        <td>${chip(propByKey.status, row.status)}</td>
+        <td><div class="chips">${row.sku.map((one) => chip(propByKey.sku, one)).join('')}</div></td>
+        <td><div class="chips">${row.media.map((one) => chip(propByKey.media, one)).join('')}</div></td>
+        <td><div class="chips">${row.owners.map((one) => chip(propByKey.owners, one)).join('')}</div></td>
+        <td class="search-hit-date">${escapeHtml(row.dueDate?.start || '')}</td>
+      </tr>`).join('');
+    return `<div class="filter-summary"><button type="button" class="week-search-clear"><i data-lucide="x"></i>찾기 지우기</button>
+        <span class="filter-count">카드 ${hits.length}장${hits.length > 200 ? ' (앞 200장만 보입니다)' : ''}</span></div>
+      <div class="week-table-wrap"><table class="week-table search-table">
+        <thead><tr><th>주차</th><th>이름 · 행사명</th><th>상태</th><th>SKU</th><th>매체</th><th>담당자</th><th>전달희망</th></tr></thead>
+        <tbody>${list || '<tr class="week-empty"><td colspan="7">찾는 말이 들어간 카드가 없습니다.</td></tr>'}</tbody>
+      </table></div>`;
+  };
+  weekSearch.addEventListener('input', () => {
+    weekQuery = weekSearch.value;
+    renderWeekList();
+  });
+  weekSearch.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !weekSearch.value) return;
+    weekSearch.value = '';
+    weekQuery = '';
+    renderWeekList();
+  });
+
   const renderWeekList = () => {
-    weekList.innerHTML = `
+    weekTop.innerHTML = `
       <div class="week-head">
         <h2>주간 소재요청</h2>
         <span class="week-note">${escapeHtml(weekNote)}</span>
         <button type="button" class="week-pull" title="시트에서 다시 불러옵니다"><i data-lucide="refresh-cw"></i>새로고침</button>
         <button type="button" class="week-add"><i data-lucide="plus"></i>주간 소재요청 추가</button>
-      </div>
+      </div>`;
+    if (searchWords(weekQuery).length) {
+      weekBody.innerHTML = renderSearchHits();
+      lucide.createIcons();
+      return;
+    }
+    weekBody.innerHTML = `
       <div class="week-filters">
         ${WEEK_FACETS.map((facet) => `<div class="week-filter-row${weekFilter[facet.key].length ? ' is-active' : ''}">
           <span class="filter-label"><i data-lucide="${facet.icon}"></i>${escapeHtml(facet.label)}</span>
@@ -1337,6 +1565,8 @@ if (creativeBoard) {
     currentWeekId = id;
     rows = week.rows;
     FACETS.forEach((facet) => { active[facet.key] = []; });
+    boardQuery = '';
+    boardSearch.value = '';
     boardView.querySelector('.board-title').textContent = weekName(week);
     weekList.hidden = true;
     boardView.hidden = false;
@@ -1355,6 +1585,20 @@ if (creativeBoard) {
   };
 
   weekList.addEventListener('click', (event) => {
+    if (event.target.closest('.week-search-clear')) {
+      weekSearch.value = '';
+      weekQuery = '';
+      renderWeekList();
+      weekSearch.focus();
+      return;
+    }
+    const hit = event.target.closest('.search-hit');
+    if (hit) {
+      // 찾던 말은 남겨 둔다 — [주간 목록] 으로 돌아오면 같은 결과가 그대로 있다
+      openWeek(hit.dataset.week);
+      if (rows.some((row) => row.id === hit.dataset.card)) openPeek(hit.dataset.card);
+      return;
+    }
     if (event.target.closest('.week-pull')) {
       weekNote = '시트에서 불러오는 중…';
       renderWeekList();
@@ -1375,8 +1619,10 @@ if (creativeBoard) {
       }
       weeks.unshift(week);
       editingWeekId = week.id;
-      // 필터가 켜져 있으면 새 행이 걸러져 보이지 않으므로 해제한다
+      // 필터 · 찾기가 켜져 있으면 새 행이 걸러져 보이지 않으므로 해제한다
       WEEK_FACETS.forEach((facet) => { weekFilter[facet.key] = []; });
+      weekSearch.value = '';
+      weekQuery = '';
       save();
       renderWeekList();
       weekList.querySelector('.week-input')?.focus();
@@ -1444,6 +1690,7 @@ if (creativeBoard) {
     if (event.target.closest('.week-delete')) {
       if (!window.confirm(`'${weekName(week)}'을(를) 삭제할까요? 카드 ${week.rows.length}건이 함께 사라집니다.`)) return;
       weeks = weeks.filter((entry) => entry.id !== week.id);
+      markDrop('weeks', week.id);
       editingWeekId = null;
       save();
       renderWeekList();
@@ -2366,7 +2613,7 @@ const SHEET_TIMEOUT = 60000;
 // Apps Script 자체 한도가 6분이라 3분까지 기다려 준다.
 // 오래 걸리는 요청은 기다려 주는 시간을 늘린다. 소재를 올리는 길(metaAd · metaVideo)도
 // 그림 · 영상 조각이 오가서 60초로는 모자랄 수 있다.
-const SHEET_SLOW = /(Creatives|Report|Breakdown|promoCalendar|clarity|metaAd|metaVideo)/;
+const SHEET_SLOW = /(Creatives|Report|Breakdown|promoCalendar|clarity|metaAd|metaVideo|kakaoTree)/;
 const askBudget = (payload) => (SHEET_SLOW.test(String((payload && payload.action) || '')) ? 180000 : SHEET_TIMEOUT);
 
 const askSheetOnce = (payload) => {
@@ -5852,6 +6099,8 @@ if (adSetup) {
   let attempted = false;  // [광고 만들기] 를 한 번이라도 눌렀는가
   // 캠페인명 고르개 — 고른 계정에서 켜져 있는 캠페인. acct 는 그 목록이 어느 계정 것인지다.
   let campaigns = { state: 'idle', list: [], acct: '', message: '', open: false };
+  // 세팅명 고르개 — 적재 시트 그 파트 탭에 적힌 세팅명. part 는 그 목록이 어느 탭 것인지다.
+  let setups = { state: 'idle', list: [], part: '', message: '', open: false, busy: false };
   // 시각 고르개가 열려 있는 칸 ('startAt' · 'endAt' · 빈 글자)
   let whenOpen = '';
   // 끌어다 놓은 소재 [{ file, name, size, row, story }] · 만드는 중 상황
@@ -5930,12 +6179,18 @@ if (adSetup) {
      gviz 는 sheet=이름 을 조용히 무시하고 늘 첫 탭을 준다 — 없는 이름을 넣어도 첫 탭이 온다.
      그래서 파트를 바꿔도 세일즈마케팅만 읽히고 아무 말이 없었다. 번호로는 제대로 골라진다.
      번호는 시트만 아는 값이라 서버에 한 번 물어 담아 둔다 (6시간). */
+  /* 탭 번호는 좀처럼 바뀌지 않는데, 물어보는 길이 Apps Script 라 몇 초가 걸린다.
+     새로고침할 때마다 그것을 기다리느라 세팅명 보기가 늦게 떴다. 한 번 받아 두면
+     이 브라우저에 담아 두고 바로 쓴다 (틀렸으면 그 탭을 못 읽어 바로 드러난다). */
+  const GID_KEY = 'minix-ad-setup-gids-v1';
   let partGid = {};
+  try { partGid = JSON.parse(localStorage.getItem(GID_KEY) || '{}') || {}; } catch { partGid = {}; }
   const loadPartGid = () => askSheet({ action: 'partTabs' })
     .then((body) => {
       const found = {};
       (body.tabs || []).forEach((one) => { if (one && one.name && one.gid) found[one.name] = one.gid; });
       partGid = found;
+      try { localStorage.setItem(GID_KEY, JSON.stringify(found)); } catch { /* 거들기다 */ }
       return found;
     });
 
@@ -5960,6 +6215,14 @@ if (adSetup) {
   };
 
   const urlTypeLabel = () => (URL_TYPES.find(([value]) => value === state.urlType) || [])[1] || '랜딩링크';
+
+  /* 매체 칸이 메타인가. 시트에는 '메타' · '페이스북' · 'Facebook' 이 섞여 적힌다.
+     세팅명 보기와 시트 조회가 **같은 잣대**를 써야 한다 — 보기에 「메타 3줄」 이라
+     적어 놓고 눌렀더니 조회가 빈손이면 고르개를 믿을 수 없게 된다. */
+  const isMeta = (media) => {
+    const one = String(media || '').toLowerCase();
+    return one.indexOf('메타') >= 0 || one.indexOf('페이스북') >= 0 || one.indexOf('facebook') >= 0;
+  };
 
   // 머리글 줄에서 열 자리를 찾아 한 줄을 읽기 좋은 모양으로 바꾼다
   const rowOf = (head, cells) => {
@@ -6026,8 +6289,7 @@ if (adSetup) {
       const one = rowOf(head, table[i]);
       if (one.setup.toLowerCase() !== want) continue;
       if (!productMatch(one.product, state.product)) { otherProduct.push(one.product.trim()); continue; }
-      const media = one.media.toLowerCase();
-      if (media.indexOf('메타') < 0 && media.indexOf('페이스북') < 0 && media.indexOf('facebook') < 0) { otherMedia += 1; continue; }
+      if (!isMeta(one.media)) { otherMedia += 1; continue; }
       if (state.purpose) {
         const purpose = one.purpose.toLowerCase();
         if (purpose.indexOf(state.purpose) < 0 && (!code || purpose.indexOf(code) < 0)) continue;
@@ -6119,8 +6381,14 @@ if (adSetup) {
     reader.readAsDataURL(blob);
   });
 
-  // 영상 한 조각의 크기. 조각 하나가 요청 하나다 (Apps Script 가 한 번에 오래 못 돈다).
-  const CHUNK = 4 * 1024 * 1024;
+  /* 영상 한 조각의 크기. 조각 하나가 요청 하나다 (Apps Script 가 한 번에 오래 못 돈다).
+     4MB 였을 때는 조각마다 Apps Script 왕복(1.5~4초)이 붙어 100MB 영상이 25번을 다녀왔다.
+     10MB(밑글자로 13MB 남짓)면 왕복이 2.5배 줄고, Apps Script 의 50MB 한도에도 넉넉하다.
+     메타가 더 작은 조각을 달라고 하면(end_offset) 그쪽을 따른다. */
+  const CHUNK = 10 * 1024 * 1024;
+  // 영상을 동시에 몇 개까지 올릴지. Apps Script 는 동시 실행 30개까지라 넉넉하지만,
+  // 브라우저가 조각(10MB)을 메모리에 들고 있으므로 셋으로 둔다.
+  const VIDEO_LANES = 3;
   // 되묻지 않는 부름. 같은 조각을 두 번 보내면 메타가 자리(offset)가 어긋났다며 막는다.
   const askOnce = (payload) => askSheetOnce(payload).then((body) => {
     if (!body || !body.ok) throw new Error((body && body.error) || '알 수 없는 오류');
@@ -6156,6 +6424,113 @@ if (adSetup) {
         message: `캠페인을 못 읽었습니다 — ${error.message}` };
     }
     return render();
+  };
+
+  /* 시트에 적힌 세팅명을 그대로 가져온다.
+
+     손으로 적으면 시트와 한 글자만 달라도 조회가 빈손으로 왔다 — 띄어쓰기 · 차수 표기
+     ('1차' / '-1차')처럼 눈으로는 같아 보이는 차이다. 그때마다 시트를 열어 맞춰야 했다.
+     골라 쓰면 그 일이 없어진다.
+
+     파트 탭을 통째로 읽는다. 조회(lookupSheet)가 읽는 바로 그 탭이라 둘이 어긋나지 않는다. */
+  // 지난번에 읽은 세팅명을 이 브라우저에 담아 둔다 (다음에 열 때 곧바로 보여 주려고)
+  const SETUPS_KEY = 'minix-ad-setup-names-v1';
+  const setupsMemo = () => {
+    try { return JSON.parse(localStorage.getItem(SETUPS_KEY) || '{}') || {}; } catch { return {}; }
+  };
+  const setupsKeep = (part, list) => {
+    try {
+      const memo = setupsMemo();
+      memo[part] = { at: Date.now(), list: list };
+      localStorage.setItem(SETUPS_KEY, JSON.stringify(memo));
+    } catch { /* 거들기다 — 없어도 읽어 오면 된다 */ }
+  };
+
+  /* 뒤에서 읽어 온 것으로 바꿔 끼운다.
+     적는 중이면 화면을 통째로 다시 그리지 않는다 — 칸이 새로 만들어져 커서를 잃는다. */
+  const setupsDraw = () => {
+    const now = document.activeElement;
+    const typing = now && now.dataset && now.dataset.field === 'setup';
+    const box = adSetup.querySelector('.setup-combo-setup .setup-combo-list');
+    if (typing && box) { box.innerHTML = setupInner(); return undefined; }
+    return render();
+  };
+
+  const loadSetups = async (refresh) => {
+    const part = PARTS.indexOf(state.part) >= 0 ? state.part : PARTS[0];
+    // 이번에 이미 읽어 둔 탭이면 그대로 연다 (열 때마다 시트를 긁지 않는다)
+    if (!refresh && setups.state === 'done' && setups.part === part) {
+      setups.open = true;
+      return render();
+    }
+
+    /* 지난번에 읽어 둔 것이 있으면 **먼저 띄우고** 뒤에서 다시 읽는다.
+       빈 상자를 보며 기다릴 까닭이 없다 — 거의 늘 같은 목록이고,
+       달라지면 조용히 바꿔 끼운다. 그 사이 「다시 읽는 중」 이라고 적어 둔다. */
+    const kept = setupsMemo()[part];
+    const had = kept && kept.list && kept.list.length ? kept.list : null;
+    setups = had
+      ? { state: 'done', list: had, part: part, message: '', open: true, busy: true }
+      : { state: 'loading', list: [], part: part, message: '', open: true, busy: true };
+    render();
+
+    let table;
+    try {
+      /* 탭 번호를 아직 모르면 한 번 물어 온다 (담아 둔 것이 있으면 안 묻는다).
+         첫 파트는 묻지 않는다 — gviz 는 이름을 무시하고 첫 탭을 주는데, 그게 바로 그 탭이다.
+         Apps Script 왕복이 몇 초라, 안 기다려도 되는 자리에서는 기다리지 않는다. */
+      if (!partGid[part] && part !== PARTS[0]) await loadPartGid().catch(() => ({}));
+      /* 번호를 못 받았으면 **엉뚱한 탭**을 읽는다 (gviz 는 이름을 무시하고 첫 탭을 준다).
+         다른 파트의 세팅명을 조용히 보여 주느니 그렇다고 말하고 멈춘다 — 조회와 같은 몸가짐이다. */
+      if (!partGid[part] && part !== PARTS[0]) {
+        throw new Error(`탭 번호를 못 받아 ${PARTS[0]} 탭이 올 수 있어 멈췄습니다. 잠시 뒤 다시 눌러 주세요`);
+      }
+      // 늘 새 것을 받아 온다 (담아 둔 목록을 먼저 띄우므로 기다리는 느낌이 없다)
+      const response = await fetch(`${partUrl(part)}&_=${Date.now()}`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      table = parseCsv(await response.text());
+    } catch (error) {
+      if (state.part !== part) return undefined;
+      /* 담아 둔 목록이 있으면 그대로 두고 왜 못 고쳤는지만 적는다 —
+         조금 오래된 목록이 빈 상자보다 쓸모 있다. */
+      setups = had
+        ? { state: 'done', list: had, part: part, open: setups.open, busy: false,
+          message: `다시 읽지 못했습니다 — ${error.message}` }
+        : { state: 'error', list: [], part: part, open: true, busy: false,
+          message: `[${part}] 탭을 못 읽었습니다 — ${error.message}` };
+      return setupsDraw();
+    }
+    if (state.part !== part) return undefined;   // 기다리는 사이에 파트를 바꿨다
+
+    const head = (table[0] || []).map((one) => tr(one));
+    if (head.indexOf(COL.setup) < 0) {
+      setups = { state: 'error', list: [], part: part, open: true, busy: false,
+        message: head.indexOf(COL.event) >= 0
+          ? `[${part}] 탭에 '${COL.setup}' 칸이 없습니다 — 시트 메뉴 [UTM → 전체 행 다시 계산] 을 한 번 눌러 주세요.`
+          : `[${part}] 탭에서 머리글을 찾지 못했습니다 — 시트 공유 설정과 탭 이름을 확인해 주세요.` };
+      return setupsDraw();
+    }
+
+    /* 한 세팅에 줄이 여럿이다 (소재마다 한 줄). 이름으로 묶으면서 **메타 줄이 몇 개인지**만
+       센다 — 0 인 것은 골라도 조회가 빈손이라 보기에서 미리 가려 주어야 한다. */
+    const seen = {};
+    const list = [];
+    for (let i = 1; i < table.length; i += 1) {
+      const one = rowOf(head, table[i]);
+      if (!one.setup) continue;
+      const key = one.setup.toLowerCase();
+      let hit = seen[key];
+      if (!hit) { hit = { name: one.setup, meta: 0, all: 0 }; seen[key] = hit; list.push(hit); }
+      hit.all += 1;
+      if (isMeta(one.media)) hit.meta += 1;
+    }
+    list.reverse();   // 시트는 아래쪽이 최근이다 — 방금 적은 것이 맨 위로 온다
+
+    setupsKeep(part, list);
+    // 기다리는 사이에 닫았으면 열어 주지 않는다 (보던 것을 가로채지 않는다)
+    setups = { state: 'done', list: list, part: part, open: setups.open, busy: false,
+      message: list.length ? '' : `[${part}] 탭에 적힌 세팅명이 없습니다.` };
+    return setupsDraw();
   };
 
   // 실행 전에 T&D 시트의 제목/문구를 미리 확인한다 (비어 있으면 광고 문구가 빈 채로 올라간다)
@@ -6277,43 +6652,82 @@ if (adSetup) {
   /* 영상을 올린다. 브라우저가 4MB씩 잘라 보내고 서버가 그대로 메타에 넘긴다.
      다 보내면 메타가 인코딩할 때까지 기다린다 — 그 전에는 광고에 쓸 수 없다.
      표지(썸네일)는 같은 이름의 그림이 있으면 그것을, 없으면 메타가 뽑아 준 것을 쓴다. */
-  const uploadVideo = async (pick, say) => {
+  /* 보내기와 기다리기를 나눴다. 예전에는 영상 하나를 보내고 → 인코딩을 기다리고 →
+     광고를 만든 뒤에야 다음 영상을 보내기 시작했다. 이제는 영상들을 먼저 (동시에) 보내고,
+     광고를 만들 차례가 오면 그때 인코딩이 끝났는지 본다 — 그 사이 메타는 이미 인코딩 중이다. */
+  const sendVideo = async (pick, say) => {
     const started = await askOnce({ action: 'metaVideoStart', account: state.acct,
       fileSize: pick.size, fileName: pick.name });
 
+    const piece = (from, upto) => {
+      const end = Math.min(from + Math.min(upto > from ? upto - from : CHUNK, CHUNK), pick.size);
+      return { end, text: readBase64(pick.file.slice(from, end), pick.name) };
+    };
     let sent = 0;
     let at = started.start;
-    let to = started.end;
+    let now = piece(at, started.end);
+    let last = -1;
     while (at < pick.size) {
-      const want = to > at ? to - at : CHUNK;
-      const end = Math.min(at + Math.min(want, CHUNK), pick.size);
-      const chunk = await readBase64(pick.file.slice(at, end), pick.name);
-      const moved = await askOnce({ action: 'metaVideoChunk', account: state.acct,
+      const chunk = await now.text;
+      const sending = askOnce({ action: 'metaVideoChunk', account: state.acct,
         session: started.session, offset: String(at), chunk: chunk, fileName: pick.name });
+      // 보내는 동안 다음 조각을 미리 읽어 둔다 (메타가 다른 자리를 달라고 하면 버린다)
+      const guess = now.end < pick.size ? piece(now.end, 0) : null;
+      if (guess) guess.text.catch(() => {});   // 안 쓰고 버릴 때 오류가 새지 않게
+      const moved = await sending;
       sent += 1;
-      say(`  ${pick.name} — ${Math.min(Math.round((end / pick.size) * 100), 100)}% 보냈습니다`);
+      const pct = Math.min(Math.round((now.end / pick.size) * 100), 100);
+      if (pct - last >= 20 || pct === 100) { say(`  ${pick.name} — ${pct}% 보냈습니다`); last = pct; }
       const next = Number(moved.start) || 0;
       if (next <= at) {
         throw new Error(`영상이 ${at} 바이트에서 더 나아가지 않습니다 — 다시 [광고 만들기] 를 눌러 주세요.`);
       }
+      const to = Number(moved.end) || 0;
       at = next;
-      to = Number(moved.end) || 0;
+      if (at >= pick.size) break;
+      now = guess && next === now.end && (!to || to - at >= guess.end - at) ? guess : piece(at, to);
     }
     await askOnce({ action: 'metaVideoFinish', account: state.acct,
       session: started.session, title: baseName(pick.name) });
     say(`  ${pick.name} — 다 보냈습니다 (조각 ${sent}개). 메타가 처리하는 중…`);
+    return started.video;
+  };
 
-    // 인코딩이 끝나야 표지가 나오고 광고에 쓸 수 있다. 3초씩 스무 번(1분)까지 기다린다.
+  // 인코딩이 끝나야 표지가 나오고 광고에 쓸 수 있다. 2초씩 서른 번(1분)까지 기다린다.
+  const waitVideo = async (pick, videoId, say) => {
     let thumb = '';
-    for (let turn = 0; turn < 20; turn += 1) {
-      const ready = await askOnce({ action: 'metaVideoReady', video: started.video });
+    for (let turn = 0; turn < 30; turn += 1) {
+      const ready = await askOnce({ action: 'metaVideoReady', video: videoId });
       thumb = ready.thumb || thumb;
-      if (ready.ready) return { video: started.video, thumb: thumb };
-      await wait(3000);
+      if (ready.ready) return { video: videoId, thumb: thumb };
+      await wait(2000);
     }
     // 아직 처리 중이어도 광고는 만들어 둔다 (메타가 끝나면 저절로 돈다)
     say(`  ${pick.name} — 메타 처리가 길어집니다. 그대로 광고를 만듭니다.`);
-    return { video: started.video, thumb: thumb };
+    return { video: videoId, thumb: thumb };
+  };
+
+  /* 영상들을 VIDEO_LANES 개씩 동시에 보낸다. 소재마다 '보내기 약속' 을 돌려주고,
+     광고를 만들 차례가 오면 그 약속을 기다린다. */
+  const sendVideos = (list, say) => {
+    const out = new Map();
+    const queue = list.slice();
+    const lane = async () => {
+      while (queue.length) {
+        const pick = queue.shift();
+        const slot = out.get(pick);
+        say(`[영상] ${pick.name} (${kb(pick.size)}) 올리는 중…`);
+        try { slot.done(await sendVideo(pick, say)); } catch (error) { slot.fail(error); }
+      }
+    };
+    list.forEach((pick) => {
+      const slot = {};
+      slot.promise = new Promise((done, fail) => { slot.done = done; slot.fail = fail; });
+      slot.promise.catch(() => {});   // 기다리는 쪽에서 받는다 (여기서는 조용히)
+      out.set(pick, slot);
+    });
+    for (let at = 0; at < Math.min(VIDEO_LANES, list.length); at += 1) lane();
+    return out;
   };
 
   /* 광고를 만든다. 캠페인 · 광고세트를 한 번 만들고(metaMake), 소재마다 한 번씩
@@ -6353,6 +6767,10 @@ if (adSetup) {
     work.adset = base.adset || '';
     const already = base.adNames || [];
 
+    // 영상은 미리 (동시에) 보내기 시작한다. 이미 있는 광고의 영상은 보내지 않는다.
+    const uploads = sendVideos(feeds.filter((pick) => pick.kind === 'video'
+      && already.indexOf(adNameOf(pick)) < 0), say);
+
     for (const pick of feeds) {
       const name = adNameOf(pick);
       if (already.indexOf(name) >= 0) {
@@ -6367,8 +6785,8 @@ if (adSetup) {
         let thumbUrl = '';
         let source = pick;
         if (pick.kind === 'video') {
-          say(`[영상] ${pick.name} (${kb(pick.size)}) 올리는 중…`);
-          const up = await uploadVideo(pick, say);
+          const videoId = await uploads.get(pick).promise;
+          const up = await waitVideo(pick, videoId, say);
           video = up.video;
           thumbUrl = up.thumb;
           source = thumbOf(pick) || null;
@@ -6527,8 +6945,50 @@ if (adSetup) {
         : `<p class="setup-combo-empty">${escapeHtml(campaigns.message || '켜져 있는 캠페인이 없습니다.')}</p>`}`;
   };
 
+  /* 적는 칸에 들어서기만 해도 보기를 연다. 화살표를 찾아 누르게 하는 것은
+     한 번 더 묻는 일이다 — 칸을 고르는 순간 하려던 일이 그것뿐이다.
+     다시 그리면 칸이 통째로 새로 만들어져 적던 자리(커서)를 잃으므로 되돌려 둔다. */
+  const openSetups = async () => {
+    const was = adSetup.querySelector('[data-field="setup"]');
+    const at = was ? was.selectionStart : null;
+    await loadSetups(false);
+    const now = adSetup.querySelector('[data-field="setup"]');
+    if (!now || now === document.activeElement) return;
+    now.focus();
+    if (at !== null) { try { now.setSelectionRange(at, at); } catch (ignore) { /* 못 되돌려도 적을 수는 있다 */ } }
+  };
+
+  // 적은 글자에 맞는 것만 좁혀 본다 (캠페인명 고르개와 같은 몸가짐)
+  const setupChoices = () => {
+    if (setups.part !== state.part) return [];
+    const typed = tr(state.setup).toLowerCase();
+    if (!typed) return setups.list;
+    if (setups.list.some((one) => one.name.toLowerCase() === typed)) return setups.list;
+    const near = setups.list.filter((one) => one.name.toLowerCase().indexOf(typed) >= 0);
+    return near.length ? near : setups.list;
+  };
+
+  /* 보기에는 **세팅명만** 둔다. 행사명까지 적으니 한 줄이 길어 이름이 묻혔다.
+     다만 메타 줄이 0인 것은 골라도 조회가 빈손으로 오므로 그것만 짧게 남긴다. */
+  const setupNote = (one) => (one.meta ? '' : '메타 줄 없음');
+
+  const setupInner = () => {
+    if (setups.state === 'loading') return '<p class="setup-combo-empty">시트의 세팅명을 읽는 중…</p>';
+    if (setups.state === 'error') return `<p class="setup-combo-empty is-warn">${escapeHtml(setups.message)}</p>`;
+    const list = setupChoices();
+    const narrowed = list.length < setups.list.length;
+    return `<div class="setup-combo-head">
+        <b>[${escapeHtml(setups.part)}] 탭의 세팅명 ${setups.list.length}개${narrowed ? ` · 적은 글자에 맞는 것 ${list.length}개` : ''}${setups.busy ? ' · 다시 읽는 중…' : ''}</b>
+        <button type="button" class="setup-combo-refresh" data-setupre>다시 읽기</button>
+      </div>
+      ${setups.message && setups.list.length ? `<p class="setup-combo-empty is-warn">${escapeHtml(setups.message)}</p>` : ''}
+      ${list.length
+    ? `<ul class="setup-combo-items">${list.map((one) => `<li><button type="button" data-setupname="${escapeHtml(one.name)}"${one.name.toLowerCase() === tr(state.setup).toLowerCase() ? ' class="is-on"' : ''}><b>${escapeHtml(one.name)}</b><small${one.meta ? '' : ' class="is-none"'}>${escapeHtml(setupNote(one))}</small></button></li>`).join('')}</ul>`
+    : `<p class="setup-combo-empty">${escapeHtml(setups.message || '세팅명이 없습니다.')}</p>`}`;
+  };
+
   const campaignField = () => `
-    <div class="setup-field tool-wide setup-combo">
+    <div class="setup-field tool-wide setup-combo setup-combo-campaign">
       <span class="setup-req">캠페인명<small class="setup-hint">시트 조회 시 자동 입력 · 화살표를 누르면 계정에서 켜져 있는 캠페인을 가져옵니다</small></span>
       <div class="setup-combo-row">
         <input type="text" data-field="campaignName" value="${escapeHtml(state.campaignName)}" placeholder="시트 조회 후 자동 입력 또는 직접 입력">
@@ -6652,10 +7112,16 @@ if (adSetup) {
           <div class="setup-field"><span>URL 유형<small class="setup-hint">랜딩 URL 로 쓸 열</small></span>${pills('urltype', URL_TYPES.map(([value, label]) => [label, value]), state.urlType)}</div>
         </div>
         <div class="setup-field setup-promo">
-          <span class="setup-req">세팅명<small class="setup-hint">적재 시트의 세팅명 칸 · 제품을 고르면 그 제품 줄만 봅니다</small></span>
+          <span class="setup-req">세팅명<small class="setup-hint">칸을 누르면 [${escapeHtml(state.part)}] 탭에 적힌 세팅명을 가져옵니다 · 제품을 고르면 그 제품 줄만 봅니다</small></span>
           <div class="setup-promo-row">
             <select data-field="product" class="setup-product">${productOptions(state.product)}</select>
-            <input type="text" data-field="setup" value="${escapeHtml(state.setup)}" placeholder="예: 음쓰해방위크-1차">
+            <span class="setup-combo setup-combo-setup">
+              <span class="setup-combo-row">
+                <input type="text" data-field="setup" value="${escapeHtml(state.setup)}" placeholder="고르거나 직접 적습니다 (예: 음쓰해방위크-1차)">
+                <button type="button" class="setup-combo-toggle${setups.open ? ' is-open' : ''}" data-setuppick title="시트에 적힌 세팅명 고르기"><i data-lucide="chevron-${setups.open ? 'up' : 'down'}"></i></button>
+              </span>
+              ${setups.open ? `<div class="setup-combo-list">${setupInner()}</div>` : ''}
+            </span>
             <button type="button" class="tool-add setup-lookup"${lookup.state === 'loading' ? ' disabled' : ''}><i data-lucide="search"></i>시트 조회</button>
           </div>
         </div>
@@ -6807,8 +7273,12 @@ if (adSetup) {
     // 캠페인 고르개가 열려 있으면 적는 대로 목록을 좁힌다.
     // 입력칸까지 다시 그리면 적던 자리(커서)가 튀므로 목록 칸만 바꿔 끼운다.
     if (field.dataset.field === 'campaignName' && campaigns.open) {
-      const box = adSetup.querySelector('.setup-combo-list');
+      const box = adSetup.querySelector('.setup-combo-campaign .setup-combo-list');
       if (box) box.innerHTML = comboInner();
+    }
+    if (field.dataset.field === 'setup' && setups.open) {
+      const box = adSetup.querySelector('.setup-combo-setup .setup-combo-list');
+      if (box) box.innerHTML = setupInner();
     }
     save();
   });
@@ -6821,6 +7291,13 @@ if (adSetup) {
     state[field.dataset.field] = field.value;
     save();
     render();
+  });
+
+  // 세팅명 칸을 고르면 보기가 열린다 (화살표를 따로 누르지 않아도 된다)
+  adSetup.addEventListener('focusin', (event) => {
+    const field = event.target.closest('[data-field="setup"]');
+    if (!field || setups.open) return;
+    openSetups();
   });
 
   // 시각 칸의 모양은 **빠져나갈 때 한 번만** 맞춘다. 적는 중에 고치면 커서가 튄다.
@@ -6853,6 +7330,25 @@ if (adSetup) {
       render();
     }
 
+    // 세팅명 고르개 — 캠페인 고르개와 같은 모양의 단추라 이쪽을 먼저 가른다
+    if (event.target.closest('[data-setuppick]')) {
+      if (setups.open) { setups.open = false; return render(); }
+      return loadSetups(false);
+    }
+    if (event.target.closest('[data-setupre]')) return loadSetups(true);
+    const setupHit = event.target.closest('[data-setupname]');
+    if (setupHit) {
+      state.setup = setupHit.dataset.setupname;
+      setups.open = false;
+      save();
+      render();
+      return lookupSheet();   // 골랐으면 바로 조회한다 — 다음에 할 일이 그것뿐이다
+    }
+    if (setups.open && !event.target.closest('.setup-combo-setup')) {
+      setups.open = false;
+      render();
+    }
+
     // 캠페인명 고르개 먼저 본다 (다른 것을 누르면 닫혀야 한다)
     if (event.target.closest('.setup-combo-toggle')) {
       if (campaigns.open) { campaigns.open = false; return render(); }
@@ -6867,7 +7363,7 @@ if (adSetup) {
       return render();
     }
     // 고르개 바깥을 눌렀으면 닫는다. 아래 처리는 누른 요소로 이어 가므로 여기서 다시 그려도 된다.
-    if (campaigns.open && !event.target.closest('.setup-combo')) {
+    if (campaigns.open && !event.target.closest('.setup-combo-campaign')) {
       campaigns.open = false;
       render();
     }
@@ -6889,6 +7385,8 @@ if (adSetup) {
       // 파트를 바꾸면 다른 탭을 보게 된다 — 앞서 읽은 줄은 더 이상 맞지 않으므로 지운다
       if (part && part.dataset.part !== state.part) {
         state.part = part.dataset.part;
+        // 세팅명 보기도 탭마다 다르다 — 버리고 다음에 다시 읽는다
+        setups = { state: 'idle', list: [], part: '', message: '', open: false, busy: false };
         rows = [];
         selectedIdx = -1;
         lookup = { state: 'idle', message: '' };
@@ -6976,9 +7474,20 @@ if (kakaoSetup) {
   const FORMAT = { bizboard: 'IMAGE_BANNER', display: 'IMAGE_NATIVE' };
   const KIND_MEDIA = { bizboard: '비즈보드', display: '디스플레이' };
   const KIND_SIZE = {
-    bizboard: '1029 × 258 · PNG · 300KB 이하',
-    display: '500×500 · 1200×600 · 720×1280 · 800×1000 중 하나 · 500KB 이하',
+    bizboard: '960 × 300 · PNG · 300KB 이하 (2026-10-20 개정 규격)',
+    display: '1:1(500×500 이상) · 2:1(1200×600 이상) · 4:5(800×1000 이상) · 9:16(720×1280 이상) · 500KB 이하 · 사이즈마다 소재를 따로 만듭니다',
   };
+  /* 디스플레이(네이티브) 홍보 이미지가 받는 비율 — 카카오 문서(creatives-display)의 imageFile 칸.
+     소재 하나에 한 장만 들어가서, 같은 광고의 다른 사이즈는 소재를 따로 만든다. 정사각형을 맨 앞에 둔다. */
+  const DISPLAY_RATIOS = [
+    { label: '1:1', w: 1, h: 1, minW: 500, minH: 500 },
+    { label: '2:1', w: 2, h: 1, minW: 1200, minH: 600 },
+    { label: '4:5', w: 4, h: 5, minW: 800, minH: 1000 },
+    { label: '9:16', w: 9, h: 16, minW: 720, minH: 1280 },
+  ];
+  const ratioOf = (pick) => (pick.width && pick.height
+    ? DISPLAY_RATIOS.find((one) => Math.abs((pick.width * one.h) / (pick.height * one.w) - 1) < 0.01) || null
+    : null);
   const URL_TYPES = [['landing', '랜딩링크'], ['linkGA', 'LINK(GA)'], ['ntPlain', 'NT(일반)'],
     ['ntStory', 'NT(쇼핑스토리)'], ['fmLive', 'FM(쇼핑라이브)']];
   // 게재지면 · 입찰형태는 카카오가 **코드**로 준다. 화면에는 한글로 적고, 모르는 코드는 코드 그대로 적는다.
@@ -7034,6 +7543,8 @@ if (kakaoSetup) {
   let baseState = { state: 'idle', message: '' };
   let rows = [];                 // 시트에서 가져온 줄 (고른 종류만)
   let lookup = { state: 'idle', message: '' };
+  // 세팅명 고르개 — 시트 세 탭에 적힌 세팅명. 손으로 적으면 한 글자만 달라도 빈손으로 온다.
+  let setups = { state: 'idle', list: [], message: '', open: false, busy: false };
   let picks = [];                // 고른 소재 파일 [{ file, name, size, width, height, row, bad }]
   let work = null;               // { running, done, total, lines: [], failed }
   let attempted = false;
@@ -7074,8 +7585,9 @@ if (kakaoSetup) {
       const body = await askSheet({ action: 'kakaoTree', account: state.account, refresh: !!refresh });
       if (campaignKey() !== key) return undefined;   // 기다리는 사이에 계정 · 종류를 바꿨다
       const want = KAKAO_TYPE[state.kind] || 'TALK_BIZ_BOARD';
+      // 종류를 못 읽은 캠페인(type 이 빈 것)은 버리지 않고 함께 보여 준다 — 버리면 켜진 캠페인이 빠진다.
       const list = (body.campaigns || [])
-        .filter((one) => one.config === 'ON' && one.type === want)
+        .filter((one) => one.config === 'ON' && (one.type === want || !one.type))
         .sort((a, b) => Number(b.id) - Number(a.id));
       campaigns = { state: 'done', list: list, key: key, open: true,
         message: list.length ? '' : `이 계정에 켜져 있는 ${KIND_MEDIA[state.kind]} 캠페인이 없습니다.` };
@@ -7136,13 +7648,19 @@ if (kakaoSetup) {
   /* 탭은 **번호(gid)로** 읽는다. gviz 는 sheet=이름 을 조용히 무시하고 늘 첫 탭을 준다 —
      그래서 세 탭을 읽어도 셋 다 세일즈마케팅이었고, 찾은 줄이 세 번씩 겹쳐 보였다.
      번호는 시트만 아는 값이라 스크립트에 물어 온다 (메타 광고 세팅과 같은 길이다). */
+  /* 탭 번호는 좀처럼 바뀌지 않는데 물어보는 길이 Apps Script 라 몇 초가 걸린다.
+     한 번 받아 두면 이 브라우저에 담아 두고 바로 쓴다. 메타 광고 세팅과 **같은 자리**를
+     쓰므로 둘 중 어느 쪽을 먼저 쓰든 다음부터는 기다림이 없다. */
+  const GID_KEY = 'minix-ad-setup-gids-v1';
   let tabGid = {};
+  try { tabGid = JSON.parse(localStorage.getItem(GID_KEY) || '{}') || {}; } catch { tabGid = {}; }
 
   const loadTabGid = () => askSheet({ action: 'partTabs' })
     .then((body) => {
       const out = {};
       (body.tabs || []).forEach((one) => { if (one && one.name) out[one.name] = String(one.gid); });
       tabGid = out;
+      try { localStorage.setItem(GID_KEY, JSON.stringify(out)); } catch { /* 거들기다 */ }
       return out;
     });
 
@@ -7223,6 +7741,132 @@ if (kakaoSetup) {
     render();
     // 목표(방문 · 전환)가 시트의 목적에서 정해지므로, 읽고 난 뒤 기준을 다시 찾는다
     if (rows.length && state.account) loadBase(false);
+  };
+
+  /* ── 세팅명 보기 ──────────────────────────────────────────────
+
+     시트에 적힌 세팅명을 그대로 가져온다. 손으로 적으면 시트와 한 글자만 달라도
+     (띄어쓰기 · '1차' / '-1차') 조회가 빈손으로 와서, 그때마다 시트를 열어
+     눈으로 맞춰야 했다. 조회가 읽는 **바로 그 세 탭**을 읽으므로 둘이 어긋나지 않는다. */
+  const SETUPS_KEY = 'minix-kakao-setup-names-v1';
+  const setupsMemo = () => {
+    try { return JSON.parse(localStorage.getItem(SETUPS_KEY) || '[]') || []; } catch { return []; }
+  };
+  const setupsKeep = (list) => {
+    try { localStorage.setItem(SETUPS_KEY, JSON.stringify(list)); } catch { /* 거들기다 */ }
+  };
+
+  /* 뒤에서 읽어 온 것으로 바꿔 끼운다. 적는 중이면 화면을 통째로 다시 그리지
+     않는다 — 칸이 새로 만들어져 적던 자리(커서)를 잃는다. */
+  const setupsDraw = () => {
+    const now = document.activeElement;
+    const typing = now && now.dataset && now.dataset.field === 'setup';
+    const box = kakaoSetup.querySelector('.setup-combo-setup .setup-combo-list');
+    if (typing && box) { box.innerHTML = setupInner(); return undefined; }
+    return render();
+  };
+
+  const loadSetups = async (refresh) => {
+    // 이번에 이미 읽어 두었으면 그대로 연다
+    if (!refresh && setups.state === 'done') {
+      setups.open = true;
+      return render();
+    }
+
+    /* 지난번에 읽어 둔 것이 있으면 **먼저 띄우고** 뒤에서 다시 읽는다.
+       빈 상자를 보며 기다릴 까닭이 없다 — 거의 늘 같은 목록이고, 달라지면 조용히 바꿔 끼운다. */
+    const had = setupsMemo();
+    setups = had.length
+      ? { state: 'done', list: had, message: '', open: true, busy: true }
+      : { state: 'loading', list: [], message: '', open: true, busy: true };
+    render();
+
+    if (!Object.keys(tabGid).length) await loadTabGid().catch(() => ({}));
+    if (!Object.keys(tabGid).length) {
+      /* 번호를 모르면 readTab 이 빈 탭을 돌려주어 **세팅명이 하나도 없는 것처럼** 보인다.
+         없는 것과 못 읽은 것은 다르므로 그렇다고 말한다. */
+      setups = had.length
+        ? { state: 'done', list: had, open: setups.open, busy: false,
+          message: '다시 읽지 못했습니다 — 시트 탭 번호를 못 받았습니다.' }
+        : { state: 'error', list: [], open: true, busy: false,
+          message: '시트 탭 번호를 못 받았습니다 — 잠시 뒤 다시 눌러 주세요.' };
+      return setupsDraw();
+    }
+
+    const tables = await Promise.all(SHEET_TABS.map(readTab));
+    if (!tables.some((table) => table.length)) {
+      setups = had.length
+        ? { state: 'done', list: had, open: setups.open, busy: false,
+          message: '다시 읽지 못했습니다 — 시트를 읽지 못했습니다.' }
+        : { state: 'error', list: [], open: true, busy: false,
+          message: '시트를 읽지 못했습니다 — 시트 공유 설정을 확인해 주세요.' };
+      return setupsDraw();
+    }
+
+    /* 한 세팅에 줄이 여럿이고 탭도 셋이다. 이름으로 묶으면서 **카카오 줄이 몇 개인지**만
+       센다 — 0 인 것은 골라도 조회가 빈손이라 보기에서 미리 가려 주어야 한다. */
+    const seen = {};
+    const list = [];
+    tables.forEach((table) => {
+      if (!table.length) return;
+      const heads = table[0].map((one) => tr(one));
+      if (heads.indexOf(COL.setup) < 0) return;
+      for (let i = 1; i < table.length; i += 1) {
+        const one = rowOf(heads, table[i]);
+        if (!one.setup) continue;
+        const key = one.setup.toLowerCase();
+        let hit = seen[key];
+        if (!hit) { hit = { name: one.setup, kakao: 0, all: 0 }; seen[key] = hit; list.push(hit); }
+        hit.all += 1;
+        if (one.media.indexOf('카카오') >= 0) hit.kakao += 1;
+      }
+    });
+    list.reverse();   // 시트는 아래쪽이 최근이다 — 방금 적은 것이 맨 위로 온다
+
+    setupsKeep(list);
+    // 기다리는 사이에 닫았으면 열어 주지 않는다 (보던 것을 가로채지 않는다)
+    setups = { state: 'done', list: list, open: setups.open, busy: false,
+      message: list.length ? '' : '시트에 적힌 세팅명이 없습니다.' };
+    return setupsDraw();
+  };
+
+  /* 적는 칸에 들어서기만 해도 보기를 연다. 화살표를 찾아 누르게 하는 것은 한 번 더
+     묻는 일이다. 다시 그리면 칸이 새로 만들어지므로 적던 자리를 되돌려 둔다. */
+  const openSetups = async () => {
+    const was = kakaoSetup.querySelector('[data-field="setup"]');
+    const at = was ? was.selectionStart : null;
+    await loadSetups(false);
+    const now = kakaoSetup.querySelector('[data-field="setup"]');
+    if (!now || now === document.activeElement) return;
+    now.focus();
+    if (at !== null) { try { now.setSelectionRange(at, at); } catch { /* 못 되돌려도 적을 수는 있다 */ } }
+  };
+
+  // 적은 글자에 맞는 것만 좁혀 본다 (캠페인명 고르개와 같은 몸가짐)
+  const setupChoices = () => {
+    const typed = tr(state.setup).toLowerCase();
+    if (!typed) return setups.list;
+    if (setups.list.some((one) => one.name.toLowerCase() === typed)) return setups.list;
+    const near = setups.list.filter((one) => one.name.toLowerCase().indexOf(typed) >= 0);
+    return near.length ? near : setups.list;
+  };
+
+  // 보기에는 **세팅명만** 둔다. 카카오 줄이 0인 것만 짧게 가려 준다.
+  const setupNote = (one) => (one.kakao ? '' : '카카오 줄 없음');
+
+  const setupInner = () => {
+    if (setups.state === 'loading') return '<p class="setup-combo-empty">시트의 세팅명을 읽는 중…</p>';
+    if (setups.state === 'error') return `<p class="setup-combo-empty is-warn">${escapeHtml(setups.message)}</p>`;
+    const list = setupChoices();
+    const narrowed = list.length < setups.list.length;
+    return `<div class="setup-combo-head">
+        <b>시트의 세팅명 ${setups.list.length}개${narrowed ? ` · 적은 글자에 맞는 것 ${list.length}개` : ''}${setups.busy ? ' · 다시 읽는 중…' : ''}</b>
+        <button type="button" class="setup-combo-refresh" data-setupre>다시 읽기</button>
+      </div>
+      ${setups.message && setups.list.length ? `<p class="setup-combo-empty is-warn">${escapeHtml(setups.message)}</p>` : ''}
+      ${list.length
+    ? `<ul class="setup-combo-items">${list.map((one) => `<li><button type="button" data-setupname="${escapeHtml(one.name)}"${one.name.toLowerCase() === tr(state.setup).toLowerCase() ? ' class="is-on"' : ''}><b>${escapeHtml(one.name)}</b><small${one.kakao ? '' : ' class="is-none"'}>${escapeHtml(setupNote(one))}</small></button></li>`).join('')}</ul>`
+    : `<p class="setup-combo-empty">${escapeHtml(setups.message || '세팅명이 없습니다.')}</p>`}`;
   };
 
   // ── 카카오 조회 ──────────────────────────────────────────────────
@@ -7368,35 +8012,56 @@ if (kakaoSetup) {
   };
 
   const sizeBad = (pick) => {
-    if (isBoard() && (pick.width !== 1029 || pick.height !== 258)) {
-      return `${pick.width}×${pick.height} — 비즈보드는 1029×258 이어야 합니다`;
+    // 2026-10-20 개정 규격 — 소재 제작(banner-maker.js)과 같은 값이다.
+    if (isBoard() && (pick.width !== 960 || pick.height !== 300)) {
+      return `${pick.width}×${pick.height} — 비즈보드는 960×300 이어야 합니다`;
     }
     if (!pick.width) return '그림을 읽지 못했습니다';
+    if (!isBoard()) {
+      const ratio = ratioOf(pick);
+      if (!ratio) return `${pick.width}×${pick.height} — 디스플레이는 1:1 · 2:1 · 4:5 · 9:16 비율이어야 합니다`;
+      if (pick.width < ratio.minW) return `${pick.width}×${pick.height} — ${ratio.label} 은 ${ratio.minW}×${ratio.minH} 이상이어야 합니다`;
+    }
     if (pick.size > 500000) return `${Math.round(pick.size / 1024)}KB — 500KB 를 넘습니다`;
     return '';
   };
 
-  const nameOf = (pick) => (pick.row && pick.row.ad ? pick.row.ad : pick.name.replace(/\.[^.]+$/, ''));
   const urlFor = (pick) => (pick.row ? urlOf(pick.row) : '');
+  const baseName = (pick) => (pick.row && pick.row.ad ? pick.row.ad : pick.name.replace(/\.[^.]+$/, ''));
 
-  /* 디스플레이는 같은 이름의 파일을 한 번에 보낸다 — 서버가 소재를 장마다 따로 만든다
+  /* 디스플레이는 같은 광고(같은 시트 줄)의 여러 사이즈를 **소재 따로** 만든다
      (카카오 API 는 소재 하나에 홍보 이미지 한 장만 받는다).
-     benefit-562 1.jpg + benefit-562(세로) 1.jpg → 소재 둘 (세로 쪽 이름에 (세로) 가 붙는다).
-     파일명에서 (세로) · 확장자를 떼고 같은 것끼리 묶고, (세로) 가 없는 쪽을 앞에 둔다.
-     비즈보드는 한 장짜리 상품이라 묶지 않는다. */
-  const bundleKey = (pick) => pick.name.replace(/\.[^.]+$/, '').replace(/\s*\(세로\)\s*/g, ' ')
-    .replace(/\s+/g, ' ').trim().toLowerCase();
-  const bundles = (list) => {
-    if (isBoard()) return list.map((one) => [one]);
+     이름이 같으면 서버가 '이미 있다' 고 건너뛰므로 둘째 장부터 꼬리를 붙인다:
+     정사각형(1:1)이 맨 앞이라 꼬리 없이 광고명 그대로, 나머지는 광고명(2:1) · 광고명(4:5) · 광고명(9:16).
+     파일명에 (세로) 가 있으면 예전처럼 광고명(세로). 비즈보드는 한 장짜리라 손대지 않는다. */
+  const displayNames = () => {
+    const out = new Map();
     const groups = new Map();
-    list.forEach((one) => {
-      const key = bundleKey(one);
+    picks.filter((one) => !sizeBad(one) && urlFor(one)).forEach((one) => {
+      const key = baseName(one);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(one);
     });
-    return Array.from(groups.values()).map((group) => group.slice()
-      .sort((a, b) => Number(/\(세로\)/.test(a.name)) - Number(/\(세로\)/.test(b.name))));
+    const rank = (pick) => {
+      const at = DISPLAY_RATIOS.indexOf(ratioOf(pick));
+      return (at < 0 ? 9 : at) * 2 + Number(/\(세로\)/.test(pick.name));
+    };
+    groups.forEach((group, key) => {
+      const used = {};
+      group.slice().sort((a, b) => rank(a) - rank(b)).forEach((pick, i) => {
+        let name = key;
+        if (i > 0) {
+          const ratio = ratioOf(pick);
+          name = key + (/\(세로\)/.test(pick.name) ? '(세로)' : `(${ratio ? ratio.label : `${pick.width}x${pick.height}`})`);
+        }
+        for (let n = 2; used[name]; n += 1) name = `${key}(${ratioOf(pick) ? ratioOf(pick).label : ''}) ${n}`.replace('() ', ' ');
+        used[name] = true;
+        out.set(pick, name);
+      });
+    });
+    return out;
   };
+  const nameOf = (pick) => (isBoard() ? baseName(pick) : displayNames().get(pick) || baseName(pick));
 
   const readBase64 = (file) => new Promise((done, fail) => {
     const reader = new FileReader();
@@ -7470,21 +8135,19 @@ if (kakaoSetup) {
     work.ids = { campaign: made.campaign, group: made.group };
     render();
 
-    // 소재는 하나씩 차례로 올린다 (카카오가 1초에 한 번만 받는다)
-    for (const bundle of bundles(good)) {
-      const pick = bundle[0];
+    // 소재는 하나씩 차례로 올린다 (카카오가 1초에 한 번만 받는다).
+    // 사이즈마다 이름이 다른 소재 하나씩이다 — 이름은 올리기 전에 정해 둔다.
+    const names = isBoard() ? null : displayNames();
+    for (const pick of good) {
+      const title = names ? (names.get(pick) || baseName(pick)) : baseName(pick);
       try {
         const image = await readBase64(pick.file);
-        const extras = [];
-        for (const more of bundle.slice(1)) {
-          extras.push({ fileName: more.name, image: await readBase64(more.file) });
-        }
         const answer = await askSheet({
           action: 'kakaoCreative',
           account: state.account,
           group: made.group,
           format: FORMAT[state.kind],
-          name: nameOf(pick),
+          name: title,
           altText: tr(state.altText),
           landing: urlFor(pick),
           fileName: pick.name,
@@ -7495,16 +8158,22 @@ if (kakaoSetup) {
           actionButton: state.action,
           profileName: tr(state.profileName),
           profileImageUrl: sampleImage(),
-          extras: extras,
+          extras: [],
         });
-        const count = bundle.length > 1 ? ` · ${bundle.map((one) => one.name).join(' + ')}` : '';
+        if (answer.skipped) {
+          work.lines.push({ text: `${title} — 같은 이름의 소재가 이미 있어 건너뛰었습니다 (소재 ${answer.creative})` });
+          work.done += 1;
+          render();
+          continue;
+        }
+        const size = ` · ${pick.width}×${pick.height}`;
         work.lines.push({ bad: !!answer.note,
-          text: `${nameOf(pick)} — 올렸습니다 (소재 ${answer.creative || '?'}${count} · 심사 대기)${answer.note ? ` — ${answer.note}` : ''}` });
+          text: `${title} — 올렸습니다 (소재 ${answer.creative || '?'}${size} · 심사 대기)${answer.note ? ` — ${answer.note}` : ''}` });
       } catch (reason) {
-        work.failed += bundle.length;
-        work.lines.push({ bad: true, text: `${nameOf(pick)} — 실패: ${reason.message}` });
+        work.failed += 1;
+        work.lines.push({ bad: true, text: `${title} — 실패: ${reason.message}` });
       }
-      work.done += bundle.length;
+      work.done += 1;
       render();
     }
 
@@ -7547,12 +8216,12 @@ if (kakaoSetup) {
         <button type="button" class="setup-combo-refresh">다시 읽기</button>
       </div>
       ${list.length
-        ? `<ul class="setup-combo-items">${list.map((one) => `<li><button type="button" data-campaign="${escapeHtml(one.name)}"${tr(one.name) === tr(state.campaignName) ? ' class="is-on"' : ''}><b>${escapeHtml(one.name)}</b><small>${escapeHtml(GOAL_LABEL[one.goal] || one.goal || '')}</small></button></li>`).join('')}</ul>`
+        ? `<ul class="setup-combo-items">${list.map((one) => `<li><button type="button" data-campaign="${escapeHtml(one.name)}"${tr(one.name) === tr(state.campaignName) ? ' class="is-on"' : ''}><b>${escapeHtml(one.name)}</b><small>${escapeHtml(one.type ? (GOAL_LABEL[one.goal] || one.goal || '') : '종류 확인 못함')}</small></button></li>`).join('')}</ul>`
         : `<p class="setup-combo-empty">${escapeHtml(campaigns.message || '켜져 있는 캠페인이 없습니다.')}</p>`}`;
   };
 
   const campaignField = () => `
-    <div class="setup-field tool-wide setup-combo">
+    <div class="setup-field tool-wide setup-combo setup-combo-campaign">
       <span class="setup-req">캠페인명<small class="setup-hint">시트 조회 시 자동 입력 · 화살표를 누르면 계정에서 켜져 있는 캠페인을 가져옵니다 · 같은 이름이 있으면 그 캠페인에 붙습니다</small></span>
       <div class="setup-combo-row">
         <input type="text" data-field="campaignName" value="${escapeHtml(state.campaignName)}" placeholder="시트 조회 후 자동 입력 또는 직접 입력">
@@ -7666,7 +8335,7 @@ if (kakaoSetup) {
     const url = urlFor(pick);
     return `<tr${bad || !url ? ' class="is-bad"' : ''}>
         <td><span class="setup-code">${escapeHtml(pick.name)}</span></td>
-        <td>${pick.width}×${pick.height} · ${Math.round(pick.size / 1024)}KB${bad ? `<br><small class="setup-warn">${escapeHtml(bad)}</small>` : ''}</td>
+        <td>${pick.width}×${pick.height}${!isBoard() && ratioOf(pick) ? ` (${ratioOf(pick).label})` : ''} · ${Math.round(pick.size / 1024)}KB${bad ? `<br><small class="setup-warn">${escapeHtml(bad)}</small>` : ''}</td>
         <td>${escapeHtml(nameOf(pick))}</td>
         <td class="setup-url">${escapeHtml(url) || '<span class="setup-warn">짝지을 줄이 없습니다</span>'}</td>
         <td><button type="button" class="tool-media-remove" data-drop="${i}">×</button></td>
@@ -7716,10 +8385,16 @@ if (kakaoSetup) {
       <section class="tool-card">
         <h3>세팅</h3>
         <div class="setup-field setup-promo">
-          <span class="setup-req">세팅명<small class="setup-hint">적재 시트의 세팅명 칸 · 제품을 고르면 그 제품 줄만 봅니다</small></span>
+          <span class="setup-req">세팅명<small class="setup-hint">칸을 누르면 시트에 적힌 세팅명을 가져옵니다 · 제품을 고르면 그 제품 줄만 봅니다</small></span>
           <div class="setup-promo-row">
             <select data-field="product" class="setup-product">${productOptions(state.product)}</select>
-            <input type="text" data-field="setup" value="${escapeHtml(state.setup)}" placeholder="예: 음쓰해방위크-1차">
+            <span class="setup-combo setup-combo-setup">
+              <span class="setup-combo-row">
+                <input type="text" data-field="setup" value="${escapeHtml(state.setup)}" placeholder="고르거나 직접 적습니다 (예: 음쓰해방위크-1차)">
+                <button type="button" class="setup-combo-toggle${setups.open ? ' is-open' : ''}" data-setuppick title="시트에 적힌 세팅명 고르기"><i data-lucide="chevron-${setups.open ? 'up' : 'down'}"></i></button>
+              </span>
+              ${setups.open ? `<div class="setup-combo-list">${setupInner()}</div>` : ''}
+            </span>
             <button type="button" class="tool-add setup-lookup"${lookup.state === 'loading' ? ' disabled' : ''}><i data-lucide="search"></i>시트 조회</button>
           </div>
         </div>
@@ -7810,10 +8485,22 @@ if (kakaoSetup) {
     state[field.dataset.field] = field.value;
     // 캠페인 고르개가 열려 있으면 적는 대로 목록을 좁힌다 (입력칸은 그대로 두고 목록만 바꿔 끼운다)
     if (field.dataset.field === 'campaignName' && campaigns.open) {
-      const box = kakaoSetup.querySelector('.setup-combo-list');
+      const box = kakaoSetup.querySelector('.setup-combo-campaign .setup-combo-list');
       if (box) box.innerHTML = comboInner();
     }
+    // 적는 대로 세팅명 보기를 좁힌다 (입력칸은 그대로 두고 목록만 바꿔 끼운다)
+    if (field.dataset.field === 'setup' && setups.open) {
+      const box = kakaoSetup.querySelector('.setup-combo-setup .setup-combo-list');
+      if (box) box.innerHTML = setupInner();
+    }
     save();
+  });
+
+  // 세팅명 칸을 고르면 보기가 열린다 (화살표를 따로 누르지 않아도 된다)
+  kakaoSetup.addEventListener('focusin', (event) => {
+    const field = event.target.closest('[data-field="setup"]');
+    if (!field || setups.open) return;
+    openSetups();
   });
 
   kakaoSetup.addEventListener('change', (event) => {
@@ -7827,6 +8514,25 @@ if (kakaoSetup) {
   });
 
   kakaoSetup.addEventListener('click', (event) => {
+    // 세팅명 고르개 — 캠페인 고르개와 같은 모양의 단추라 이쪽을 먼저 가른다
+    if (event.target.closest('[data-setuppick]')) {
+      if (setups.open) { setups.open = false; return render(); }
+      return loadSetups(false);
+    }
+    if (event.target.closest('[data-setupre]')) return loadSetups(true);
+    const setupHit = event.target.closest('[data-setupname]');
+    if (setupHit) {
+      state.setup = setupHit.dataset.setupname;
+      setups.open = false;
+      save();
+      render();
+      return lookupSheet();   // 골랐으면 바로 조회한다 — 다음에 할 일이 그것뿐이다
+    }
+    if (setups.open && !event.target.closest('.setup-combo-setup')) {
+      setups.open = false;
+      render();
+    }
+
     // 캠페인명 고르개 먼저 본다 (다른 것을 누르면 닫혀야 한다)
     if (event.target.closest('.setup-combo-toggle')) {
       if (campaigns.open) { campaigns.open = false; return render(); }
@@ -7840,7 +8546,7 @@ if (kakaoSetup) {
       save();
       return render();
     }
-    if (campaigns.open && !event.target.closest('.setup-combo')) {
+    if (campaigns.open && !event.target.closest('.setup-combo-campaign')) {
       campaigns.open = false;
       render();
     }
@@ -11756,6 +12462,11 @@ if (creativePerformance) {
      여러 매체를 같이 보는 전매체에서만 보인다. */
   const CUSTOM_MEDIA = ['meta'];
   const showCustom = () => isAll() || CUSTOM_MEDIA.indexOf(state.source) >= 0;
+  /* 맞춤전환은 **광고세트가 맞춤 이벤트로 최적화하는 소재**(slot 'custom' — Code.gs metaPick_)만 센다.
+     메타는 목표와 상관없이 그 광고 뒤에 일어난 커스텀 이벤트를 다 붙여 준다 (구매 목표 광고를 보고
+     들어와 알람 신청을 해도 잡힌다). 그대로 두면 커스텀 이벤트로 안 돌린 광고에도 맞춤전환이 떠서,
+     '총결과에 이미 들어 있다' 는 안내도 틀렸다. */
+  const customOf = (row) => (row && row.slot === 'custom' ? Number(row.custom || 0) : 0);
   const account = () => state.accounts[state.source] || '';
   const setAccount = (id) => { state.accounts[state.source] = id; };
 
@@ -12117,7 +12828,7 @@ if (creativePerformance) {
           ${split ? `${metricRow('구매', perfCount(row.purchase))}${metricRow('장바구니', perfCount(row.addToCart))}`
     : metricRow('결과', perfCount(row.results))}
           ${showCustom()
-    ? metricRow('맞춤전환', row.custom ? perfCount(row.custom) : '<span class="tool-blank">—</span>') : ''}
+    ? metricRow('맞춤전환', customOf(row) ? perfCount(customOf(row)) : '<span class="tool-blank">—</span>') : ''}
           ${metricRow('노출', perfCount(row.impressions))}
           ${metricRow('빈도', blank(perfFreqOf(row), perfFreq))}
           ${metricRow(source().clicks, perfCount(row.linkClicks))}
@@ -12151,8 +12862,8 @@ if (creativePerformance) {
       purchase: sum.purchase + row.purchase,
       addToCart: sum.addToCart + row.addToCart,
       lead: sum.lead + row.lead,
-      // 커스텀 이벤트는 메타만 준다 (위 매체별 성과와 같은 이유)
-      custom: sum.custom + (row.custom || 0),
+      // 커스텀 이벤트는 메타만 준다 · 맞춤 이벤트 목표 소재만 센다 (customOf)
+      custom: sum.custom + customOf(row),
     }), { spend: 0, impressions: 0, linkClicks: 0, results: 0, revenue: 0,
       purchase: 0, addToCart: 0, lead: 0, custom: 0 });
 
@@ -12948,11 +13659,11 @@ if (creativePerformance) {
         cpc === null ? '' : Math.round(cpc),
         cpm === null ? '' : Math.round(cpm),
       ]).concat(source().splitResults
-        ? [row.purchase, row.addToCart].concat(showCustom() ? [row.custom || 0] : []).concat([
+        ? [row.purchase, row.addToCart].concat(showCustom() ? [customOf(row)] : []).concat([
           cvr === null ? '' : perfPercent(cvr),
           perfRatio(row.spend, row.purchase) === null ? '' : Math.round(perfRatio(row.spend, row.purchase)),
           perfRatio(row.spend, row.addToCart) === null ? '' : Math.round(perfRatio(row.spend, row.addToCart))])
-        : [row.results].concat(showCustom() ? [row.custom || 0] : []).concat([
+        : [row.results].concat(showCustom() ? [customOf(row)] : []).concat([
           cvr === null ? '' : perfPercent(cvr),
           cpa === null ? '' : Math.round(cpa)]))
         .concat([Math.round(row.revenue || 0),
@@ -15835,8 +16546,15 @@ if (eventReport) {
        없어서 파일 기준 그대로 남는다 — 그렇다고 알려 주지 않으면 바뀐 줄 알고 읽는다. */
     const stale = erWindow ? packs.reduce((all, one) => all.concat(one.rows), [])
       .filter((row) => !row.hand && !row.win && (row.source === 'meta' || row.source === 'kakao')).length : 0;
+    /* 고른 기준과 파일 기본(광고세트 설정 — 대개 조회까지 든다) 판매량을 나란히 적는다.
+       협업 광고(오늘의집 등)는 구매 대부분이 '조회' 로 잡혀, 1일 클릭이면 46 → 2 처럼 확 준다 —
+       그걸 모르고 보면 메타와 숫자가 다르다고 읽는다 (11/18). */
+    const rawRows = erWindow ? phasePacks(promo).reduce((all, one) => all.concat(one.rows), []) : [];
+    const buyRaw = rawRows.reduce((sum, row) => sum + buyOf(row), 0);
+    const buyWin = rawRows.reduce((sum, row) => sum + buyOf(winRow(row)), 0);
     const winNote = erWindow
-      ? `<p class="perf-note">${erWindow === '1d' ? '1일' : '7일'} 클릭 기준으로 셌습니다 (메타 · 카카오).${stale
+      ? `<p class="perf-note">${erWindow === '1d' ? '1일' : '7일'} 클릭 기준으로 셌습니다 (메타 · 카카오).${buyRaw !== buyWin
+        ? ` <b>파일 기본 기준(광고세트 설정 · 메타 관리자 화면과 같은 값)이면 판매량 ${num(buyRaw)}</b> — 지금 ${num(buyWin)}. 위 [${erWindow === '1d' ? '1일' : '7일'} 클릭] 을 끄면 기본 기준으로 봅니다.` : ''}${stale
         ? ` 다만 <b>${num(stale)}줄</b>은 1일 · 7일 값이 담기기 전에 받은 파일이라 파일 기준 그대로입니다 — 전매체에서 다시 받아 붙여 주세요.` : ''}</p>`
       : '';
     const block = (phase) => {
@@ -18319,6 +19037,512 @@ if (budgetPlanView) {
     return true;
   };
 
+  /* ── 미닉스 행사 고르개 ───────────────────────────────────────────
+
+     행사명을 글자로만 적으면 미닉스 행사와 **짝이 안 지어진다** — 띄어쓰기 하나,
+     차수 표기 하나만 달라도 다른 행사가 되고, 미닉스에서 이름을 고치면 끊긴다.
+     그래서 고른 행사의 **ID**(row.eventId) 를 함께 담는다. 보이는 글자는 그대로
+     행사명이고, 짝은 번호로 잡는다.
+
+     목록은 앱 스크립트가 미닉스에 물어 온다 (열쇠는 브라우저에 없다). 5분 담아 둔다. */
+  let promos = { state: 'idle', list: [], message: '', open: '' };
+
+  const loadPromos = async (rowId, refresh) => {
+    if (!refresh && promos.state === 'done') {
+      promos = { ...promos, open: rowId };
+      return render();
+    }
+    promos = { ...promos, state: 'loading', message: '', open: rowId };
+    render();
+    try {
+      const body = await askSheet({ action: 'minixPromos', refresh: !!refresh });
+      const list = body.promos || [];
+      promos = { state: 'done', list, open: promos.open,
+        message: list.length ? '' : '미닉스에 행사가 없습니다.' };
+    } catch (error) {
+      promos = { state: 'error', list: [], open: promos.open,
+        message: `미닉스 행사를 못 읽었습니다 — ${error.message}` };
+    }
+    return render();
+  };
+
+  // 적은 글자에 맞는 것만 좁혀 본다 (광고 세팅의 세팅명 고르개와 같은 몸가짐)
+  const promoChoices = (row) => {
+    const typed = String(row.event || '').trim().toLowerCase();
+    if (!typed) return promos.list;
+    const near = promos.list.filter((one) => String(one.name || '').toLowerCase().indexOf(typed) >= 0);
+    return near.length ? near : promos.list;
+  };
+
+  // 고를 때 가늠할 거리 — 언제 하는 행사인지. 같은 이름이 해마다 돌아오기 때문이다.
+  const promoWhen = (one) => {
+    const since = String(one.startDate || '').slice(0, 10);
+    const until = String(one.endDate || '').slice(0, 10);
+    if (!since && !until) return one.channel || '';
+    const span = `${since.slice(2).replace(/-/g, '/')}~${until.slice(5).replace(/-/g, '/')}`;
+    return one.channel ? `${span} · ${one.channel}` : span;
+  };
+
+  const promoInner = (row) => {
+    if (promos.state === 'loading') return '<p class="setup-combo-empty">미닉스 행사를 읽는 중…</p>';
+    if (promos.state === 'error') return `<p class="setup-combo-empty is-warn">${escape(promos.message)}</p>`;
+    const list = promoChoices(row);
+    const narrowed = list.length < promos.list.length;
+    return `<div class="setup-combo-head">
+        <b>미닉스 행사 ${promos.list.length}개${narrowed ? ` · 맞는 것 ${list.length}개` : ''}</b>
+        <button type="button" class="setup-combo-refresh" data-bg="promoAgain" data-row="${escape(row.id)}">다시 읽기</button>
+      </div>
+      ${row.eventId ? `<p class="bg-promo-tied">지금 짝 — <b>${escape(row.event || row.eventId)}</b>
+        <button type="button" data-bg="promoUntie" data-row="${escape(row.id)}">짝 풀기</button></p>` : ''}
+      ${list.length
+    ? `<ul class="setup-combo-items">${list.map((one) => `<li><button type="button"
+        data-bg="promoHit" data-row="${escape(row.id)}" data-promo="${escape(one.id)}"
+        data-promoname="${escape(one.name || '')}"${String(one.id) === String(row.eventId || '') ? ' class="is-on"' : ''}><b>${escape(one.name || one.id)}</b><small>${escape(promoWhen(one))}</small></button></li>`).join('')}</ul>`
+    : `<p class="setup-combo-empty">${escape(promos.message || '행사가 없습니다.')}</p>`}`;
+  };
+
+  /* 짝지어졌는지 한눈에. 이름만 적힌 줄과 ID 로 묶인 줄은 할 수 있는 일이 다르다
+     (믹스는 ID 가 있어야 연다) — 그러니 보기에서도 갈라 보여야 한다. */
+  /* 믹스를 열 짝. **행사별 결과에서 골라 둔 미닉스 짝(row.minix)** 을 먼저 쓴다 —
+     세일즈마케팅에서 넣은 줄을 미닉스 행사에 골라 넣는 그 짝이다. 매체결과를 밀어넣는
+     행사 · 제품과 같아야 믹스도 같은 칸(mixByProduct[제품])을 연다.
+     없으면 월별 예산 행사명 칸에서 고른 짝(row.eventId)을 쓴다. */
+  const mixTie = (row) => {
+    const link = row && row.minix && row.minix.id ? row.minix : null;
+    if (link) {
+      return { id: String(link.id), name: String(link.event || row.event || ''),
+        product: String(link.sent || link.product || row.sku || '').trim() };
+    }
+    const id = String((row && row.eventId) || '').trim();
+    return id ? { id, name: String(row.event || ''), product: String(row.sku || '').trim() } : null;
+  };
+
+  const promoTieMark = (row) => {
+    const tie = mixTie(row);
+    return tie
+      ? ` <i class="bg-tied" title="미닉스 행사와 짝지어져 있습니다 — ${escape(tie.name || tie.id)} (ID ${escape(tie.id)})">●</i>` : '';
+  };
+
+  /* ── 매체믹스 (미닉스와 **같은 자리**를 쓴다) ───────────────────────
+
+     프로모션 줄에서 바로 믹스를 짠다. 담는 곳은 미닉스의
+     ops.mixByProduct[제품].mixPlan **하나뿐**이다 — 여기에 또 담으면 두 벌이
+     되어 곧 서로 어긋난다. 그래서 열 때 미닉스에서 읽고, 저장하면 미닉스에 쓴다.
+     어느 화면에서 적어도 같은 값이 보인다.
+
+     짝은 **행사 ID × SKU** 다. 같은 행사·같은 SKU 라면 판매채널이 달라도 한 믹스를
+     엽는다 — 미닉스의 모양(행사×제품)이 그러하고, 줄마다 따로 두면 미닉스에 담을
+     자리가 없다. 열쇠는 브라우저에 없다. 앱 스크립트가 들고 미닉스에 묻는다.
+
+     셈법은 미닉스 MIX 의 computeMixRow 와 같다:
+       클릭 = 총예산/CPC · 노출 = 클릭/CTR · 전환 = 클릭×CVR · 매출 = 전환×판매가
+     사전(알림)은 전환이 아니라 모수 확보라 뒷단이 다르다. */
+  const MIXP = [
+    { k: 'pre', label: '사전' },
+    { k: 'preAlarm', label: '사전(알림)' },
+    { k: 'day', label: '당일' },
+    { k: 'always', label: '상시' },
+  ];
+  const MIX_MEDIAS = ['브랜드검색', 'GFA', 'AD Voost', '쇼핑검색', '파워링크', '메타', '카카오모먼트',
+    '구글', '버티컬', '매체 SA', '토스라이브', '빅배너', 'CRM-카카오', 'CRM-네이버톡톡'];
+
+  const mixBlankRow = () => ({ media: '', landing: '', purpose: '', slot: '',
+    totalBudget: 0, ctr: 0, cvr: 0, cpc: 0, cvr2: 0 });
+  const mixBlankPlan = () => {
+    const phases = {};
+    MIXP.forEach((one) => { phases[one.k] = { startDate: '', endDate: '', salePrice: 0, rows: [] }; });
+    return { kind: 'mix-plan', v: 2, phases };
+  };
+  /* 미닉스에서 온 것을 이 화면이 쓰는 모양으로 맞춘다. 칸이 빠져 있어도 셈이 깨지지 않게. */
+  const mixNorm = (plan) => {
+    const out = mixBlankPlan();
+    if (!plan || typeof plan !== 'object') return out;
+    const from = plan.phases && typeof plan.phases === 'object' ? plan.phases : plan;
+    MIXP.forEach(({ k }) => {
+      const one = from[k] || {};
+      out.phases[k] = {
+        startDate: one.startDate || '',
+        endDate: one.endDate || '',
+        salePrice: Number(one.salePrice || 0),
+        rows: (one.rows || []).map((row) => ({ ...mixBlankRow(), ...row })),
+      };
+    });
+    return out;
+  };
+
+  const mixDays = (phase) => {
+    if (!phase.startDate || !phase.endDate) return null;
+    const days = Math.round((new Date(phase.endDate) - new Date(phase.startDate)) / 86400000) + 1;
+    return days > 0 ? days : null;
+  };
+  const mixBudget = (phase) => (phase.rows || [])
+    .reduce((sum, row) => sum + (Number(row.totalBudget) || 0), 0);
+  const mixGrand = (plan) => MIXP.reduce((sum, one) => sum + mixBudget(plan.phases[one.k]), 0);
+
+  // 미닉스 MIX 의 computeMixRow 와 같다 — 두 화면이 같은 숫자를 말해야 한다
+  const mixCalc = (row, salePrice, phaseKey) => {
+    const budget = Number(row.totalBudget) || 0;
+    const cpc = Number(row.cpc) || 0;
+    const clicks = cpc > 0 ? budget / cpc : 0;
+    const ctr = Number(row.ctr) || 0;
+    const imp = ctr > 0 ? clicks / (ctr / 100) : 0;
+    const conv = clicks * ((Number(row.cvr) || 0) / 100);
+    const rev = conv * (Number(salePrice) || 0);
+    const roas = budget > 0 ? rev / budget : 0;
+    if (phaseKey === 'preAlarm') {
+      const want = conv * ((Number(row.cvr2) || 0) / 100);
+      return { clicks, imp, conv, rev, roas,
+        cpa: conv > 0 ? budget / conv : 0, want, cps2: want > 0 ? budget / want : 0 };
+    }
+    return { clicks, imp, conv, rev, roas,
+      cps: conv > 0 ? budget / conv : 0,
+      cpm: imp > 0 ? (budget / imp) * 1000 : 0,
+      aov: conv > 0 ? rev / conv : 0 };
+  };
+
+  // 표가 좁아 ₩ 는 안 붙이고 자릿수만 (미닉스와 같다)
+  const mxN = (v) => Math.round(Number(v) || 0).toLocaleString();
+  const mxW = (v) => (Number(v) || 0 ? Math.round(Number(v)).toLocaleString() : '—');
+  const mxP = (v, digits) => (Number(v) || 0
+    ? `${Number(v).toFixed(digits === undefined ? 2 : digits)}%` : '—');
+
+  /* 지금 열려 있는 믹스.
+     promoId · product 가 짝이고, plan 은 미닉스에서 읽어 온 믹스다.
+     dirty 는 적고 아직 안 보낸 것이 있다는 뜻 — 닫을 때 묻는다. */
+  let mixBox = { open: false, rowId: '', promoId: '', product: '', promo: '',
+    state: 'idle', message: '', plan: null, dirty: false, saving: false };
+
+  const mixRowOf = (rowId) => plan.rows.find((one) => one.id === rowId) || null;
+
+  const mixOpen = async (rowId) => {
+    const row = mixRowOf(rowId);
+    if (!row) return;
+    const tie = mixTie(row);
+    const promoId = tie ? tie.id : '';
+    const product = tie ? tie.product : String(row.sku || '').trim();
+    if (!promoId) {
+      /* 아직 미닉스 행사와 짝이 없다 — 행사별 결과의 [미닉스 고르기] 처럼 여기서 고른다.
+         고른 짝은 같은 자리(row.minix)에 담아 행사별 결과에서도 그대로 보인다. */
+      mixBox = { open: true, rowId, promoId: '', product, promo: String(row.event || ''),
+        state: 'pick', plan: null, dirty: false, saving: false, message: '',
+        find: '', chosen: null };
+      render();
+      return mixPickLoad(false);
+    }
+    mixBox = { open: true, rowId, promoId, product, promo: tie.name || String(row.event || ''),
+      state: 'loading', message: '', plan: null, dirty: false, saving: false };
+    render();
+    try {
+      /* 제품을 거르지 않고 그 행사의 믹스를 다 받는다 — 미닉스가 쓰는 제품 이름과
+         여기 이름이 조금만 달라도(띄어쓰기 · 괄호) 빈 믹스가 열리고 엉뚱한 칸에 저장돼
+         미닉스 화면에는 안 보인다. 그래서 미닉스 쪽 이름으로 맞춰 연다. */
+      const body = await askSheet({ action: 'minixMixGet', promoId });
+      if (!mixBox.open || mixBox.rowId !== rowId) return undefined;   // 기다리는 사이에 닫았다
+      const key = mixProductKey(body, product);
+      const raw = (body.mix || {})[key] || null;
+      mixBox = { ...mixBox, state: 'done', promo: body.promo || mixBox.promo,
+        product: key, tieProduct: product, base: JSON.stringify(raw),
+        plan: mixNorm(raw) };
+    } catch (error) {
+      if (!mixBox.open || mixBox.rowId !== rowId) return undefined;
+      mixBox = { ...mixBox, state: 'error', message: `믹스를 못 읽었습니다 — ${error.message}` };
+    }
+    return render();
+  };
+
+  // 미닉스가 그 행사에 쓰는 제품 이름 중 이 줄의 제품에 맞는 것 (같은 게 없으면 띄어쓰기 · 괄호를 무시하고)
+  const mixProductKey = (body, product) => {
+    const names = Object.keys((body && body.mix) || {})
+      .concat(((body && body.products) || []).map((one) => String(one)));
+    if (names.indexOf(product) >= 0) return product;
+    const want = mixNameKey(product);
+    const near = names.find((one) => mixNameKey(one) === want);
+    return near || product;
+  };
+
+  // 미닉스 행사 목록 (행사명 고르개와 같은 목록을 같이 쓴다 — 5분 담아 둔다)
+  const mixPickLoad = async (refresh) => {
+    if (!refresh && promos.state === 'done') return render();
+    promos = { ...promos, state: 'loading', message: '' };
+    render();
+    try {
+      const body = await askSheet({ action: 'minixPromos', refresh: !!refresh });
+      const list = body.promos || [];
+      promos = { ...promos, state: 'done', list, message: list.length ? '' : '미닉스에 행사가 없습니다.' };
+    } catch (error) {
+      promos = { ...promos, state: 'error', list: [], message: `미닉스 행사를 못 읽었습니다 — ${error.message}` };
+    }
+    return render();
+  };
+
+  // 제품 이름은 곳마다 조금씩 다르다 ('더 플렌더MAX' · '더플렌더(MAX)') — 띄어쓰기 · 괄호를 지우고 견준다
+  const mixNameKey = (text) => String(text || '').toLowerCase().replace(/[\s()_·\-.]/g, '');
+
+  // 고른 행사 · 제품으로 짝을 담고 믹스를 연다
+  const mixTieTo = (promo, product) => {
+    const row = mixRowOf(mixBox.rowId);
+    if (!row || !promo) return undefined;
+    row.minix = { id: String(promo.id), event: String(promo.name || promo.id),
+      channel: String(promo.channel || ''), product: String(product || row.sku || '') };
+    save();
+    return mixOpen(row.id);
+  };
+
+  const mixPickPromo = (promoId) => {
+    const promo = promos.list.find((one) => String(one.id) === String(promoId));
+    const row = mixRowOf(mixBox.rowId);
+    if (!promo || !row) return undefined;
+    const products = (promo.products || []).map((one) => String(one)).filter(Boolean);
+    const want = mixNameKey(row.sku);
+    const same = products.filter((one) => mixNameKey(one) === want);
+    if (same.length === 1) return mixTieTo(promo, same[0]);
+    if (!products.length) return mixTieTo(promo, row.sku);
+    if (products.length === 1 && !want) return mixTieTo(promo, products[0]);
+    // 어느 제품 믹스인지 모르겠다 — 사람이 고른다
+    mixBox = { ...mixBox, chosen: promo };
+    return render();
+  };
+
+  const mixPickInner = () => {
+    const row = mixRowOf(mixBox.rowId) || {};
+    if (mixBox.chosen) {
+      const promo = mixBox.chosen;
+      const products = (promo.products || []).map((one) => String(one)).filter(Boolean);
+      const extra = row.sku && products.indexOf(String(row.sku)) < 0 ? [String(row.sku)] : [];
+      return `<p class="bg-mix-note"><b>${escape(promo.name || promo.id)}</b> — 어느 제품의 믹스를 짤까요?
+          <button type="button" class="setup-combo-refresh" data-mix="pickBack">행사 다시 고르기</button></p>
+        <div class="bg-mix-pick-products">${products.concat(extra).map((one) => `<button type="button"
+          class="bg-kind" data-mix="pickProduct" data-product="${escape(one)}">${escape(one)}</button>`).join('')}</div>`;
+    }
+    const head = `<p class="bg-mix-note">이 줄은 아직 미닉스 행사와 짝이 없습니다. 넣을 미닉스 행사를 고르세요 —
+        고른 짝은 <b>행사별 결과</b>의 미닉스 짝과 같은 자리에 담깁니다.</p>
+      <div class="bg-mix-pick-find"><input type="search" data-mix="pickFind" value="${escape(mixBox.find || '')}"
+        placeholder="행사명으로 찾기"><button type="button" class="setup-combo-refresh" data-mix="pickAgain">다시 읽기</button></div>`;
+    if (promos.state === 'loading' || promos.state === 'idle') return `${head}<p class="bg-mix-none">미닉스 행사를 읽는 중…</p>`;
+    if (promos.state === 'error') return `${head}<p class="bg-mix-warn">${escape(promos.message)}</p>`;
+    const typed = String(mixBox.find || '').trim().toLowerCase();
+    const list = typed
+      ? promos.list.filter((one) => String(one.name || '').toLowerCase().indexOf(typed) >= 0)
+      : promos.list;
+    return `${head}${list.length
+      ? `<ul class="setup-combo-items bg-mix-pick-list">${list.map((one) => `<li><button type="button"
+          data-mix="pickPromo" data-promo="${escape(one.id)}"><b>${escape(one.name || one.id)}</b><small>${escape(promoWhen(one))}${(one.products || []).length ? ` · ${escape(one.products.join(', '))}` : ''}</small></button></li>`).join('')}</ul>`
+      : `<p class="bg-mix-none">${escape(promos.message || '맞는 행사가 없습니다.')}</p>`}`;
+  };
+
+  const mixClose = (force) => {
+    /* 적어 둔 것을 말없이 버리지 않는다 — 믹스는 한참 걸려 짜는 것이다 */
+    if (!force && mixBox.dirty
+      && !window.confirm('아직 미닉스에 안 보낸 것이 있습니다. 그냥 닫을까요?')) return undefined;
+    mixBox = { open: false, rowId: '', promoId: '', product: '', promo: '',
+      state: 'idle', message: '', plan: null, dirty: false, saving: false };
+    return render();
+  };
+
+  const mixSave = async () => {
+    if (!mixBox.plan || mixBox.saving) return undefined;
+    mixBox = { ...mixBox, saving: true, message: '' };
+    render();
+    try {
+      /* 열어 둔 사이 미닉스에서 누가 고쳤으면 말없이 덮지 않는다 — 두 화면이 한 믹스를 쓴다 */
+      const now = await askSheet({ action: 'minixMixGet', promoId: mixBox.promoId });
+      const there = JSON.stringify((now.mix || {})[mixBox.product] || null);
+      if (mixBox.base !== undefined && there !== mixBox.base
+        && !window.confirm('열어 둔 사이 미닉스 워크스페이스에서 이 믹스가 바뀌었습니다.\n\n'
+          + '[확인] 지금 내용으로 덮어씁니다\n[취소] 저장하지 않습니다 (닫고 다시 열면 바뀐 내용이 보입니다)')) {
+        mixBox = { ...mixBox, saving: false, message: '저장하지 않았습니다 — 미닉스에서 바뀐 내용이 있습니다. 닫고 다시 열어 주세요.' };
+        return render();
+      }
+      await askSheet({ action: 'minixMixPut', promoId: mixBox.promoId,
+        product: mixBox.product, plan: mixBox.plan });
+      mixBox = { ...mixBox, saving: false, dirty: false, base: JSON.stringify(mixBox.plan),
+        message: `미닉스에 넣었습니다 — ${mixBox.promo || mixBox.promoId} · ${mixBox.product}` };
+      /* 줄 표의 믹스 칸이 합계를 보여 주므로 그 값도 지금 것으로 맞춘다 */
+      mixSums[`${mixBox.promoId}\u0000${mixBox.product}`] = mixGrand(mixBox.plan);
+      if (mixBox.tieProduct) mixSums[`${mixBox.promoId}\u0000${mixBox.tieProduct}`] = mixGrand(mixBox.plan);
+    } catch (error) {
+      mixBox = { ...mixBox, saving: false, message: `못 보냈습니다 — ${error.message}` };
+    }
+    return render();
+  };
+
+  /* 줄 표의 믹스 칸에 적을 합계. 행사×SKU 마다 하나다.
+     화면을 다시 그려도 남지만 새로고침하면 사라진다 — 미닉스가 원본이라 담아 두지 않는다. */
+  let mixSums = {};
+  const mixSumOf = (row) => {
+    const tie = mixTie(row);
+    if (!tie) return undefined;
+    return mixSums[`${tie.id}\u0000${tie.product}`];
+  };
+
+  /* 적는 대로 셈한 칸만 고쳐 끼운다.
+     표를 통째로 다시 그리면 적던 자리(커서)를 잃는다 — 믹스는 칸이 스무 개라
+     한 번 튀면 어디를 적고 있었는지 찾기 어렵다. 그래서 input 은 그대로 두고
+     data-calc 가 붙은 칸의 글자만 바꾼다. */
+  const mixRefresh = () => {
+    const box = document.querySelector('.bg-mix-body');
+    if (!box || !mixBox.plan) return;
+    const plans = mixBox.plan;
+    const grand = mixGrand(plans);
+    MIXP.forEach(({ k }) => {
+      const phase = plans.phases[k];
+      const total = mixBudget(phase);
+      const days = mixDays(phase);
+      (phase.rows || []).forEach((row, at) => {
+        const got = mixCalc(row, phase.salePrice, k);
+        const money = Number(row.totalBudget) || 0;
+        const put = (name, text) => {
+          const cell = box.querySelector(`[data-calc="${name}"][data-p="${k}"][data-at="${at}"]`);
+          if (cell) cell.textContent = text;
+        };
+        put('share', mxP(total > 0 ? (money / total) * 100 : 0, 0));
+        put('daily', days ? mxW(money / days) : '—');
+        put('imp', mxN(got.imp));
+        put('clicks', mxN(got.clicks));
+        put('conv', mxN(got.conv));
+        put('rev', mxW(got.rev));
+        put('roas', mxP(got.roas * 100, 0));
+        if (k === 'preAlarm') {
+          put('cpa', mxW(got.cpa));
+          put('want', mxN(got.want));
+          put('cps2', mxW(got.cps2));
+        } else {
+          put('cps', mxW(got.cps));
+          put('cpm', mxW(got.cpm));
+          put('aov', mxW(got.aov));
+        }
+      });
+      const foot = box.querySelector(`[data-total="${k}"]`);
+      if (foot) foot.textContent = mxW(total);
+      const footShare = box.querySelector(`[data-totalshare="${k}"]`);
+      if (footShare) footShare.textContent = mxP(grand > 0 ? (total / grand) * 100 : 0, 0);
+    });
+    const all = box.querySelector('[data-grand]');
+    if (all) all.textContent = mxW(grand);
+  };
+
+  /* 줄 표의 믹스 칸. 짝이 없으면 열 수 없다고 **까닭까지** 적어 둔다 —
+     그냥 흐릿한 단추만 두면 왜 안 눌리는지 알 길이 없다. */
+  const mixCell = (row) => {
+    const tie = mixTie(row);
+    if (!tie) {
+      return `<button type="button" class="bg-mix-btn is-untied" data-bg="mix" data-row="${escape(row.id)}"
+        title="미닉스 행사를 골라 넣고 믹스를 짭니다"><i data-lucide="pencil"></i>믹스짜기</button>`;
+    }
+    const sum = mixSumOf(row);
+    return `<button type="button" class="bg-mix-btn" data-bg="mix" data-row="${escape(row.id)}"
+      title="미닉스 매체믹스를 엽니다 — ${escape(tie.name || tie.id)} · ${escape(tie.product)}">
+      <i data-lucide="pencil"></i>${sum ? won(sum) : '믹스짜기'}</button>`;
+  };
+
+  const mixPhaseTable = (key, label) => {
+    const phase = mixBox.plan.phases[key];
+    const rows = phase.rows || [];
+    const alarm = key === 'preAlarm';
+    const total = mixBudget(phase);
+    const grand = mixGrand(mixBox.plan);
+    const days = mixDays(phase);
+    const heads = alarm
+      ? ['노출', '클릭', 'CTR', '알림신청', '신청률', '매출액', 'CPC', 'CPA', '예상전환수', 'CVR', 'CPS', 'ROAS']
+      : ['노출', '클릭', 'CTR', '전환수', 'CVR', '매출액', 'CPC', 'CPS', 'CPM', 'AOV', 'ROAS'];
+
+    const money = (value, field, at) => `<input type="text" inputmode="numeric" class="bg-mix-num"
+      data-mix="cell" data-p="${key}" data-at="${at}" data-f="${field}"
+      value="${value ? commaNum(Math.round(value)) : ''}" placeholder="0">`;
+    const pct = (value, field, at) => `<span class="bg-mix-pct"><input type="number" step="any" min="0"
+      data-mix="cell" data-p="${key}" data-at="${at}" data-f="${field}"
+      value="${escape(value || '')}"><b>%</b></span>`;
+    const text = (value, field, at) => `<input type="text" data-mix="cell"
+      data-p="${key}" data-at="${at}" data-f="${field}" value="${escape(value || '')}">`;
+    const calc = (name, at, value) => `<td class="perf-num"
+      data-calc="${name}" data-p="${key}" data-at="${at}">${value}</td>`;
+
+    const body = rows.map((row, at) => {
+      const got = mixCalc(row, phase.salePrice, key);
+      const spent = Number(row.totalBudget) || 0;
+      const cells = alarm
+        ? [['imp', mxN(got.imp)], ['clicks', mxN(got.clicks)], ['ctr', pct(row.ctr, 'ctr', at)],
+          ['conv', mxN(got.conv)], ['cvr', pct(row.cvr, 'cvr', at)], ['rev', mxW(got.rev)],
+          ['cpc', money(row.cpc, 'cpc', at)], ['cpa', mxW(got.cpa)], ['want', mxN(got.want)],
+          ['cvr2', pct(row.cvr2, 'cvr2', at)], ['cps2', mxW(got.cps2)], ['roas', mxP(got.roas * 100, 0)]]
+        : [['imp', mxN(got.imp)], ['clicks', mxN(got.clicks)], ['ctr', pct(row.ctr, 'ctr', at)],
+          ['conv', mxN(got.conv)], ['cvr', pct(row.cvr, 'cvr', at)], ['rev', mxW(got.rev)],
+          ['cpc', money(row.cpc, 'cpc', at)], ['cps', mxW(got.cps)], ['cpm', mxW(got.cpm)],
+          ['aov', mxW(got.aov)], ['roas', mxP(got.roas * 100, 0)]];
+      return `<tr>
+        <td class="bg-mix-media"><select data-mix="cell" data-p="${key}" data-at="${at}" data-f="media">
+          <option value="">매체</option>
+          ${MIX_MEDIAS.concat(MIX_MEDIAS.indexOf(row.media) < 0 && row.media ? [row.media] : [])
+    .map((one) => `<option${one === row.media ? ' selected' : ''}>${escape(one)}</option>`).join('')}
+        </select></td>
+        <td>${text(row.landing, 'landing', at)}</td>
+        <td>${text(row.purpose, 'purpose', at)}</td>
+        ${calc('share', at, mxP(total > 0 ? (spent / total) * 100 : 0, 0))}
+        <td class="perf-num">${money(row.totalBudget, 'totalBudget', at)}</td>
+        ${calc('daily', at, days ? mxW(spent / days) : '—')}
+        ${cells.map(([name, value]) => (/^<(input|span)/.test(value)
+    ? `<td class="perf-num">${value}</td>`
+    : calc(name, at, value))).join('')}
+        <td class="bg-mix-kill"><button type="button" data-mix="drop" data-p="${key}" data-at="${at}"
+          title="이 줄을 지웁니다"><i data-lucide="x"></i></button></td>
+      </tr>`;
+    }).join('');
+
+    return `<div class="bg-mix-phase">
+      <div class="bg-mix-phase-head">
+        <b>${escape(label)}</b>
+        <label>판매가<input type="text" inputmode="numeric" class="bg-mix-num" data-mix="price"
+          data-p="${key}" value="${phase.salePrice ? commaNum(phase.salePrice) : ''}" placeholder="0"></label>
+        <label>기간<input type="date" data-mix="phaseDate" data-p="${key}" data-f="startDate"
+          value="${escape(phase.startDate || '')}"><i>~</i><input type="date" data-mix="phaseDate"
+          data-p="${key}" data-f="endDate" value="${escape(phase.endDate || '')}"></label>
+        <button type="button" class="tool-add" data-mix="add" data-p="${key}">
+          <i data-lucide="plus"></i>매체 줄 추가</button>
+      </div>
+      ${rows.length ? `<div class="tool-table-wrap"><table class="tool-table bg-mix-table">
+        <thead><tr>
+          <th>매체</th><th>랜딩</th><th>목적</th>
+          <th class="perf-num">비중</th><th class="perf-num">Total Budget</th><th class="perf-num">Daily Budget</th>
+          ${heads.map((one) => `<th class="perf-num">${escape(one)}</th>`).join('')}<th></th>
+        </tr></thead>
+        <tbody>${body}
+          <tr class="bg-mix-total"><td colspan="3"><b>광고 Total</b></td>
+            <td class="perf-num" data-totalshare="${key}">${mxP(grand > 0 ? (total / grand) * 100 : 0, 0)}</td>
+            <td class="perf-num"><b data-total="${key}">${mxW(total)}</b></td>
+            <td class="perf-num">${days ? mxW(total / days) : '—'}</td>
+            <td class="perf-num" colspan="${heads.length + 1}"></td></tr>
+        </tbody></table></div>`
+    : '<p class="bg-mix-none">아직 매체가 없습니다. [매체 줄 추가] 를 누르세요.</p>'}
+    </div>`;
+  };
+
+  const mixPanel = () => {
+    if (!mixBox.open) return '';
+    const inner = mixBox.state === 'pick' ? mixPickInner()
+      : mixBox.state === 'loading'
+      ? '<p class="bg-mix-none">미닉스에서 믹스를 읽는 중…</p>'
+      : mixBox.state === 'error'
+        ? `<p class="bg-mix-warn">${escape(mixBox.message)}</p>`
+        : `${MIXP.map(({ k, label }) => mixPhaseTable(k, label)).join('')}
+          <p class="bg-mix-sum">네 단계 합계 <b data-grand>${mxW(mixGrand(mixBox.plan))}</b></p>`;
+    return `<div class="tool-modal-backdrop" data-mix="close"></div>
+      <div class="bg-mix-panel">
+        <div class="bg-mix-head">
+          <h3>믹스짜기<small>${escape(mixBox.promo || mixBox.promoId)} · ${escape(mixBox.product)}</small></h3>
+          <button type="button" class="bg-mix-x" data-mix="close" title="닫기"><i data-lucide="x"></i></button>
+        </div>
+        <p class="bg-mix-note">미닉스 워크스페이스의 <b>행사별 결과 → 매체믹스</b> 와 같은 자리입니다.
+          여기서 적으면 거기에도, 거기서 적으면 여기에도 보입니다.</p>
+        <div class="bg-mix-body">${inner}</div>
+        ${mixBox.state === 'done' ? `<div class="bg-mix-foot">
+          ${mixBox.message ? `<span class="bg-mix-said">${escape(mixBox.message)}</span>` : ''}
+          ${mixBox.dirty ? '<span class="bg-mix-dirty">아직 안 보낸 것이 있습니다</span>' : ''}
+          <button type="button" class="tool-add" data-mix="save"${mixBox.saving ? ' disabled' : ''}>
+            <i data-lucide="upload"></i>${mixBox.saving ? '보내는 중…' : '미닉스에 저장'}</button>
+        </div>` : ''}
+      </div>`;
+  };
+
   const eventRow = (row) => {
     const cost = rowShown(row);
     const id = escape(row.id);
@@ -18331,7 +19555,7 @@ if (budgetPlanView) {
         <td>${escape(row.group || '') || dash}</td>
         <td>${escape(row.kind || '') || dash}</td>
         <td class="perf-name"><span>${escape(row.channel || '') || dash}</span></td>
-        <td class="bg-event">${escape(row.event || '') || dash}</td>
+        <td class="bg-event">${escape(row.event || '') || dash}${promoTieMark(row)}</td>
         <td class="bg-live">${escape(row.live || '') || dash}</td>
         <td class="bg-span">${span}</td>
         <td class="perf-num">${row.goal ? num(row.goal) : dash}</td>
@@ -18341,6 +19565,7 @@ if (budgetPlanView) {
     : dash}</td>
         ${hasBrand(row.sku) ? `<td class="perf-num bg-aside">${row.brand ? won(row.brand) : dash}</td>` : ''}
         <td class="perf-num bg-cost"><span${rowManual(row) ? ' class="is-manual" title="수기로 적은 금액입니다"' : ''}>${cost ? won(cost) : dash}</span></td>
+        <td class="perf-num bg-mix-cell">${mixCell(row)}</td>
         <td class="perf-num bg-used">${paid ? won(paid) : dash}</td>
       </tr>`;
     }
@@ -18353,8 +19578,15 @@ if (budgetPlanView) {
     `<option${one === row.kind ? ' selected' : ''}>${escape(one)}</option>`).join('')}</select></td>
       <td><input list="${CHANNEL_LIST}" class="bg-channel" data-bg="channel" data-row="${id}"
         value="${escape(row.channel || '')}" placeholder="고르거나 직접"></td>
-      <td><input list="${EVENT_LIST}" class="bg-event" data-bg="event" data-row="${id}"
-        value="${escape(row.event || '')}" placeholder="행사명"></td>
+      <td class="bg-event-cell"><span class="setup-combo bg-promo-combo">
+        <span class="setup-combo-row">
+          <input list="${EVENT_LIST}" class="bg-event" data-bg="event" data-row="${id}"
+            value="${escape(row.event || '')}" placeholder="고르거나 직접">
+          <button type="button" class="setup-combo-toggle${promos.open === row.id ? ' is-open' : ''}"
+            data-bg="promoPick" data-row="${id}" title="미닉스 행사 고르기"><i data-lucide="chevron-${promos.open === row.id ? 'up' : 'down'}"></i></button>
+        </span>
+        ${promos.open === row.id ? `<div class="setup-combo-list">${promoInner(row)}</div>` : ''}
+      </span></td>
       <td class="bg-live"><input type="date" data-bg="live" data-row="${id}" value="${escape(row.live || '')}"></td>
       <td class="bg-span"><input type="date" data-bg="since" data-row="${id}" value="${escape(row.since || '')}"><i>~</i><input type="date" data-bg="until" data-row="${id}" value="${escape(row.until || '')}"></td>
       <td class="perf-num"><input type="text" class="bg-num" data-bg="goal" data-row="${id}" value="${escape(row.goal ? commaNum(row.goal) : '')}" placeholder="0"></td>
@@ -18367,6 +19599,7 @@ if (budgetPlanView) {
         data-bg="cost" data-row="${id}" value="${escape(row.cost ? commaNum(row.cost) : '')}"
         placeholder="${escape(cost ? commaNum(cost) : '자동')}"
         title="비우면 목표수량 × 목표 CPS 로 셉니다"></td>
+      <td class="perf-num bg-mix-cell">${mixCell(row)}</td>
       <td class="perf-num bg-used-cell"><input type="text" class="bg-num bg-used" data-bg="used" data-row="${id}"
         value="${escape(paid ? commaNum(paid) : '')}" placeholder="0"
         title="실제로 나간 돈"><label class="bg-used-file"
@@ -18386,7 +19619,7 @@ if (budgetPlanView) {
     const spare = sum.budget - sum.planned;   // 예산에서 아직 안 짠 돈
     const rows = rowsOf(sku.name);
     const name = escape(sku.name);
-    const wide = (hasBrand(sku.name) ? 12 : 11) + (editing ? 2 : 0);
+    const wide = (hasBrand(sku.name) ? 13 : 12) + (editing ? 2 : 0);   // 믹스짜기 칸이 하나 더 있다
     return `<div class="tool-card bg-sku" data-sku="${name}">
       <div class="bg-sku-head">
         <span class="bg-sku-name">${name}</span>
@@ -18428,6 +19661,7 @@ if (budgetPlanView) {
           <th class="perf-num">목표수량</th><th class="perf-num">목표 CPS</th><th>진행광고매체</th>
           ${hasBrand(sku.name) ? `<th class="perf-num">브검비<small>${withBrand ? '얹어 보는 중' : '합계 밖'}</small></th>` : ''}
           <th class="perf-num">광고비<small>${editing ? '비우면 CPS×목표수량' : 'CPS×목표수량'}</small></th>
+          <th class="perf-num">믹스짜기<small>미닉스 매체믹스</small></th>
           <th class="perf-num">실사용비</th>${editing ? '<th></th>' : ''}
         </tr></thead>
         <tbody>${rows.length ? rows.map(eventRow).join('')
@@ -18781,6 +20015,7 @@ if (budgetPlanView) {
       ${fixedCard()}
       <div class="tool-list-head bg-title"><h3>프로모션</h3></div>
       ${events()}
+      ${mixPanel()}
 `;
     lucide.createIcons();
   };
@@ -19110,10 +20345,116 @@ if (budgetPlanView) {
   };
 
   // ── 손놀림 ──────────────────────────────────────────────────────
+  /* ── 믹스 창 다루기 ──────────────────────────────────────────── */
+  budgetPlanView.addEventListener('click', (event) => {
+    const hit = event.target.closest('[data-mix]');
+    if (!hit) return;
+    const what = hit.dataset.mix;
+    if (what === 'close') { mixClose(false); return; }
+    if (what === 'save') { mixSave(); return; }
+    if (what === 'pickPromo') { mixPickPromo(hit.dataset.promo); return; }
+    if (what === 'pickProduct') { mixTieTo(mixBox.chosen, hit.dataset.product); return; }
+    if (what === 'pickBack') { mixBox = { ...mixBox, chosen: null }; render(); return; }
+    if (what === 'pickAgain') { mixPickLoad(true); return; }
+    if (!mixBox.plan) return;
+    if (what === 'add') {
+      mixBox.plan.phases[hit.dataset.p].rows.push(mixBlankRow());
+      mixBox.dirty = true;
+      render();
+      return;
+    }
+    if (what === 'drop') {
+      mixBox.plan.phases[hit.dataset.p].rows.splice(Number(hit.dataset.at), 1);
+      mixBox.dirty = true;
+      render();
+    }
+  });
+
+  /* 적는 대로 셈만 고쳐 끼운다 — 입력칸은 손대지 않아 커서가 안 튄다 */
+  const mixType = (field) => {
+    if (!mixBox.plan) return;
+    const phase = mixBox.plan.phases[field.dataset.p];
+    if (!phase) return;
+    const what = field.dataset.mix;
+    if (what === 'price') {
+      const value = numValue(field.value);
+      if (value === null) return;
+      phase.salePrice = value;
+    } else if (what === 'phaseDate') {
+      phase[field.dataset.f] = field.value;
+    } else {
+      const row = (phase.rows || [])[Number(field.dataset.at)];
+      if (!row) return;
+      const key = field.dataset.f;
+      if (key === 'totalBudget' || key === 'cpc') {
+        const value = numValue(field.value);
+        if (value === null) return;       // 못 센 수식은 그대로 두고 빨간 칸을 남긴다
+        row[key] = value;
+      } else if (key === 'ctr' || key === 'cvr' || key === 'cvr2') {
+        row[key] = Number(field.value) || 0;
+      } else {
+        row[key] = field.value;
+      }
+    }
+    mixBox.dirty = true;
+    mixRefresh();
+  };
+  budgetPlanView.addEventListener('input', (event) => {
+    const field = event.target.closest('[data-mix]');
+    if (field && field.dataset.mix === 'pickFind') {
+      mixBox.find = field.value;
+      const box = document.querySelector('.bg-mix-body');
+      if (box) {
+        box.innerHTML = mixPickInner();
+        const again = box.querySelector('[data-mix="pickFind"]');
+        if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+      }
+      return;
+    }
+    if (field && field.dataset.mix !== 'close') mixType(field);
+  });
+  budgetPlanView.addEventListener('change', (event) => {
+    const field = event.target.closest('[data-mix]');
+    if (field && field.dataset.mix !== 'close') mixType(field);
+  });
+  // 돈 칸은 **빠져나갈 때 한 번만** 콤마를 붙인다 (적는 중에 고치면 커서가 튄다)
+  budgetPlanView.addEventListener('focusout', (event) => {
+    const field = event.target.closest('.bg-mix-num');
+    if (!field) return;
+    const value = numValue(field.value);
+    if (value !== null) field.value = value ? commaNum(value) : '';
+  });
+
   budgetPlanView.addEventListener('click', (event) => {
     const hit = event.target.closest('[data-bg]');
     if (!hit || hit.tagName === 'SELECT' || hit.tagName === 'INPUT') return;
     const what = hit.dataset.bg;
+    if (what === 'mix') { mixOpen(hit.dataset.row); return; }
+    if (what === 'promoPick') {
+      if (promos.open === hit.dataset.row) { promos = { ...promos, open: '' }; render(); return; }
+      loadPromos(hit.dataset.row, false);
+      return;
+    }
+    if (what === 'promoAgain') { loadPromos(hit.dataset.row, true); return; }
+    if (what === 'promoHit' || what === 'promoUntie') {
+      const row = plan.rows.find((one) => one.id === hit.dataset.row);
+      if (!row) return;
+      if (what === 'promoUntie') { row.eventId = ''; }
+      else {
+        row.eventId = hit.dataset.promo;
+        row.event = hit.dataset.promoname || row.event;
+      }
+      promos = { ...promos, open: '' };
+      render();
+      save();
+      return;
+    }
+    // 고르개 바깥을 눌렀으면 닫는다
+    if (promos.open && !event.target.closest('.bg-promo-combo')) {
+      promos = { ...promos, open: '' };
+      render();
+      return;
+    }
     if (what === 'edit') { editing = true; render(); return; }
     if (what === 'save') { save(true); return; }
     if (what === 'addMonth') {
@@ -19165,7 +20506,7 @@ if (budgetPlanView) {
     }
     if (what === 'add') {
       plan.rows.push({
-        id: uid(), sku: hit.dataset.sku, group: '', kind: '온라인', channel: '', event: '', live: '', media: [],
+        id: uid(), sku: hit.dataset.sku, group: '', kind: '온라인', channel: '', event: '', eventId: '', live: '', media: [],
         since: '', until: '', goal: 0, cps: 0, brand: 0, cost: 0, used: 0,
       });
       render();
@@ -19271,6 +20612,15 @@ if (budgetPlanView) {
     if (what === 'group' || what === 'kind' || what === 'channel' || what === 'event'
       || what === 'live' || what === 'since' || what === 'until') {
       row[what] = hit.value;
+      /* 손으로 이름을 고치면 고른 행사와 더는 같지 않다. 짝을 쥔 채 두면
+         화면은 다른 이름을 보여 주면서 믹스는 옛 행사 것을 연다 — 그게 더 나쁘다. */
+      if (what === 'event' && row.eventId) {
+        const tied = promos.list.find((one) => String(one.id) === String(row.eventId));
+        if (!tied || String(tied.name || '') !== String(row.event || '')) {
+          row.eventId = '';
+          render();
+        }
+      }
       save();
     }
   });

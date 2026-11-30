@@ -216,7 +216,8 @@ function doPost(e) {
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.state && (p.code || p.error)) return cafe24Callback_(p);
-  return json({ ok: true, message: 'minix filename endpoint' });
+  // build — 웹앱 주소를 브라우저로 열면 지금 배포된 판이 보인다 (배포가 됐는지 확인용)
+  return json({ ok: true, message: 'minix filename endpoint', build: META_MAKE_BUILD });
 }
 
 function json(payload) {
@@ -892,23 +893,109 @@ function weeksNoteClash_(card, clash, by, at, keptBy) {
   return card;
 }
 
+/* ── 지우기는 '지우라고 한 것' 만 ─────────────────────────────────────
+   예전에는 '화면이 보낸 목록에 없으면 지운 것' 으로 봤다. 그러면 화면이 무엇을 빠뜨리기만 해도
+   시트에서 지워진다 — 탭을 둘 열어 둔 채 옛 탭에서 저장, 저장이 실패한 채 새로고침,
+   오래 열어 둔 화면에서 저장 … 그렇게 주차째(11월 3주차) · 카드째 자꾸 사라졌다.
+   그래서 이제는 화면이 [삭제] 를 누른 주차 · 카드 ID 를 payload.drops 에 따로 실어 보내고,
+   서버는 거기 적힌 것만 지운다. 보낸 목록에 빠졌을 뿐인 주차 · 카드는 그대로 둔다.
+     payload.drops = { weeks: [주차 ID], cards: [카드 ID] }
+   drops 를 안 보내는 옛 화면(캐시된 app.js)은 **아무 것도 못 지운다** — 안전한 쪽이다.
+   지우라고 했어도 그 사이 남이 고쳤거나, 지운 사람이 본 적 없는 카드(그 뒤 남이 적은 것)는 남긴다.
+   그리고 실제로 지운 것은 전부 '주간소재요청_휴지통' 시트에 한 줄씩 남긴다 (되살릴 수 있게). */
+var WEEKS_TRASH_NAME = '주간소재요청_휴지통';
+var WEEKS_TRASH_HEADERS = ['지운 시각', '지운 사람', '종류', '주차', '주차 ID', '카드 ID', '카드 이름', '내용(JSON)'];
+
+function weeksDrops_(payload) {
+  var drops = payload && payload.drops;
+  if (!drops || typeof drops !== 'object') return null;   // 옛 화면 — 아무 것도 안 지운다
+  var out = { weeks: {}, cards: {} };
+  (Array.isArray(drops.weeks) ? drops.weeks : []).forEach(function (id) { out.weeks[String(id)] = true; });
+  (Array.isArray(drops.cards) ? drops.cards : []).forEach(function (id) { out.cards[String(id)] = true; });
+  return out;
+}
+
+function weeksTrashLine_(when, who, kind, line, card) {
+  var weekName = [line[2], line[3], line[4]].map(function (one) { return String(one || ''); }).join(' ');
+  var body = JSON.stringify(card || null);
+  return [when, who, kind, weekName, String(line[1] || ''), String((card && card.id) || ''),
+    String((card && card.name) || ''), body.length > 49000 ? body.slice(0, 49000) : body];
+}
+
+function weeksTrash_(lines) {
+  if (!lines.length) return;
+  var book = SpreadsheetApp.openById(SHEET_ID);
+  var sheet = book.getSheetByName(WEEKS_TRASH_NAME);
+  if (!sheet) {
+    sheet = book.insertSheet(WEEKS_TRASH_NAME, book.getNumSheets());
+    sheet.getRange(1, 1, 1, WEEKS_TRASH_HEADERS.length).setValues([WEEKS_TRASH_HEADERS]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    sheet.setColumnWidth(4, 160);
+    sheet.setColumnWidth(7, 240);
+    sheet.setColumnWidth(8, 520);
+  }
+  sheet.getRange(sheet.getLastRow() + 1, 1, lines.length, WEEKS_TRASH_HEADERS.length).setValues(lines);
+}
+
+function weeksParseCards_(text) {
+  try {
+    var cards = JSON.parse(String(text || '[]'));
+    return Array.isArray(cards) ? cards : [];
+  } catch (error) { return []; }
+}
+
+/* 30분마다 '주간소재요청' 탭 전체를 '주간소재요청_기록' 탭에 떠 둔다 (저장이 들어올 때 잰다).
+   휴지통은 카드 한 장씩이고, 이건 그 시각의 판 전체다 — 무엇이 어떻게 바뀌었든 그 시각으로 되돌릴 수 있다.
+   한 줄 = 그 시각의 주차 하나 (주간소재요청 줄 그대로 + 맨 앞에 기록 시각). 14일 지난 것은 지운다.
+   기록이 실패해도 저장은 막지 않는다. */
+var WEEKS_SNAP_NAME = '주간소재요청_기록';
+var WEEKS_SNAP_EVERY_MIN = 30;
+var WEEKS_SNAP_KEEP_DAYS = 14;
+
+function weeksSnapshot_(sheetLines, now) {
+  try {
+    if (!sheetLines.length) return;
+    var props = PropertiesService.getScriptProperties();
+    var lastAt = Number(props.getProperty('WEEKS_SNAP_AT') || 0);
+    if (now.getTime() - lastAt < WEEKS_SNAP_EVERY_MIN * 60 * 1000) return;
+    var book = SpreadsheetApp.openById(SHEET_ID);
+    var sheet = book.getSheetByName(WEEKS_SNAP_NAME);
+    var width = WEEKS_HEADERS.length + 1;
+    if (!sheet) {
+      sheet = book.insertSheet(WEEKS_SNAP_NAME, book.getNumSheets());
+      sheet.getRange(1, 1, 1, width).setValues([['기록 시각'].concat(WEEKS_HEADERS)]).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+    }
+    var lines = sheetLines.filter(function (line) { return String(line[1] || '').trim(); })
+      .map(function (line) { return [now].concat(line.slice(0, WEEKS_HEADERS.length)); });
+    if (lines.length) sheet.getRange(sheet.getLastRow() + 1, 1, lines.length, width).setValues(lines);
+    props.setProperty('WEEKS_SNAP_AT', String(now.getTime()));
+    // 오래된 기록 지우기 — 시각 순으로 쌓이므로 앞에서부터 센다
+    var last = sheet.getLastRow();
+    if (last < 2) return;
+    var cutoff = now.getTime() - WEEKS_SNAP_KEEP_DAYS * 24 * 60 * 60 * 1000;
+    var times = sheet.getRange(2, 1, last - 1, 1).getValues();
+    var old = 0;
+    while (old < times.length && times[old][0] instanceof Date && times[old][0].getTime() < cutoff) old += 1;
+    if (old) sheet.deleteRows(2, old);
+  } catch (error) {
+    console.warn('주간소재요청 기록 실패: ' + (error && error.message));
+  }
+}
+
 /* 보낸 주차들의 카드를 시트 것과 합친다 (weeks 의 rows 를 바꿔 둔다).
    payload.baseIds   = 그 화면이 시트에서 받은 적 있는 카드 ID 전부
    payload.baseCards = 그중 지금 보낸 것과 다른 카드의 받은 모습 (같은 카드는 안 보낸다 — 보낸 것이 곧 base)
-   - 시트에만 있고 그 화면이 본 적 없는 카드 → 남이 그 뒤에 적은 카드라 살린다.
-   - 그 화면이 알던 카드가 보낸 목록에 없다 → 그 사람이 지웠다. 단, 그 사이 남이 고쳤으면 남긴다.
-   - 그 화면이 알던 카드가 시트에 없다 → 남이 지웠다. 이 사람도 안 고쳤으면 따라 지운다.
-   baseIds 를 안 보내는 옛 화면은 보낸 카드가 그대로 이기고, 본 적 없는 카드만 살린다. */
-function weeksMerge_(sheet, weeks, payload) {
-  var stats = { merged: 0, revived: 0, clashed: 0 };
-  var last = sheet.getLastRow();
-  if (last < 2) return stats;
+   - 시트에만 있고 보낸 목록에 없는 카드 → 지우라고 한 카드(drops.cards)이고 그 사이 아무도
+     안 고쳤을 때만 지운다 (휴지통에 남긴다). 그 밖에는 모두 살린다.
+   - 다른 주차로 옮긴 카드(보낸 다른 주차에 들어 있다) → 이 주차에서는 빼도 된다.
+   - 그 화면이 알던 카드가 시트에 없다 → 남이 지웠다. 이 사람도 안 고쳤으면 따라 지운다. */
+function weeksMerge_(sheetLines, weeks, payload, ctx) {
+  var stats = { merged: 0, revived: 0, clashed: 0, dropped: 0 };
+  if (!sheetLines.length) return stats;
   var fresh = Array.isArray(payload && payload.baseIds);
   var baseCards = (payload && payload.baseCards && !Array.isArray(payload.baseCards)) ? payload.baseCards : {};
-  var known = {};
-  // 하루 동안 나갔던 화면(v320)은 baseCards 에 ID 목록만 담아 보낸다 — 아는 카드로만 쓴다
-  var ids = fresh ? payload.baseIds : (Array.isArray(payload && payload.baseCards) ? payload.baseCards : []);
-  ids.forEach(function (id) { known[String(id)] = true; });
+  var known = ctx.known;
   var baseOf = function (id, mine) {
     if (!known[id]) return null;
     if (baseCards[id]) return baseCards[id];
@@ -916,10 +1003,14 @@ function weeksMerge_(sheet, weeks, payload) {
   };
 
   var sheetWeeks = {};
-  sheet.getRange(2, 1, last - 1, WEEKS_HEADERS.length).getValues().forEach(function (line) {
-    var cards = [];
-    try { cards = JSON.parse(String(line[5] || '[]')) || []; } catch (error) { cards = []; }
+  // 시트 전체의 카드 (주차를 가리지 않고). 다른 주차로 옮긴 카드는 이 주차 줄에는 없어도 시트에는 있다 —
+  // 이 주차 줄만 보면 '남이 지웠다' 로 잘못 보고 빼 버렸다.
+  var anyWeek = {};
+  sheetLines.forEach(function (line) {
+    var cards = weeksParseCards_(line[5]);
+    cards.forEach(function (card) { if (card && card.id) anyWeek[String(card.id)] = card; });
     sheetWeeks[String(line[1] || '').trim()] = {
+      line: line,
       cards: cards,
       by: String(line[6] || ''),
       at: line[7] instanceof Date ? line[7].toISOString() : String(line[7] || '')
@@ -937,7 +1028,7 @@ function weeksMerge_(sheet, weeks, payload) {
     (week.rows || []).forEach(function (mine) {
       var id = String((mine && mine.id) || '');
       seen[id] = true;
-      var theirs = thereById[id];
+      var theirs = thereById[id] || anyWeek[id];   // 옮겨 온 카드는 원래 주차의 것과 견준다
       var base = baseOf(id, mine);
       if (theirs && base) {
         var clash = [];
@@ -954,11 +1045,13 @@ function weeksMerge_(sheet, weeks, payload) {
     there.forEach(function (theirs) {
       var id = String((theirs && theirs.id) || '');
       if (!id || seen[id]) return;
-      if (known[id]) {
-        var base = baseCards[id];
-        if (!base || weeksSame_(base, theirs)) return;   // 이 사람이 지웠다
+      if (ctx.sentCards[id]) return;   // 다른 주차로 옮겼다 — 거기 들어 있다
+      if (ctx.drops && ctx.drops.cards[id] && baseCards[id] && weeksSame_(baseCards[id], theirs)) {
+        ctx.trash.push(weeksTrashLine_(ctx.now, ctx.who, '카드', sheetWeek.line, theirs));
+        stats.dropped += 1;
+        return;   // 이 사람이 지웠고, 그 사이 아무도 안 고쳤다
       }
-      out.push(theirs);   // 본 적 없는 카드 · 지운 뒤 남이 고친 카드
+      out.push(theirs);   // 지우라고 안 한 카드 · 본 적 없는 카드 · 지운 뒤 남이 고친 카드
       stats.revived += 1;
     });
     week.rows = out;
@@ -966,11 +1059,13 @@ function weeksMerge_(sheet, weeks, payload) {
   return stats;
 }
 
-// 화면이 가진 목록 전체를 그대로 받아 시트를 그 모양으로 맞춘다 (차례까지 그대로).
-// 여러 사람이 같은 순간에 저장하면 뒤에 온 것이 이긴다 — 자물쇠로 겹쳐 쓰는 것만 막는다.
+// 화면이 가진 목록을 받아 시트를 맞춘다 (차례까지 그대로). 단, 지우라고 한 것(drops)만 지운다.
+// 여러 사람이 같은 순간에 저장하면 자물쇠로 줄을 세우고, 카드는 칸마다 합친다 (weeksMerge_).
 function weeksPut_(payload) {
   var weeks = (payload && payload.weeks) || [];
-  if (!weeks.length && !(payload && payload.allowEmpty)) {
+  var drops = weeksDrops_(payload);
+  var dropsSomething = drops && (Object.keys(drops.weeks).length || Object.keys(drops.cards).length);
+  if (!weeks.length && !(payload && payload.allowEmpty) && !dropsSomething) {
     throw new Error('빈 목록으로는 덮어쓰지 않습니다 (실수로 다 지우는 것을 막습니다).');
   }
   var who = String((payload && payload.by) || '');
@@ -978,35 +1073,93 @@ function weeksPut_(payload) {
   lock.waitLock(20000);
   try {
     var sheet = weeksSheet_();
-    // 카드는 칸마다 시트 것과 합친다 — 남이 그 사이 고친 칸 · 적은 카드를 지킨다 (weeksMerge_)
-    var stats = weeksMerge_(sheet, weeks, payload);
-    // 이 화면이 본 적 없는 주차는 지우지 않고 뒤에 살려 둔다
-    var kept = keepUnseen_(sheet, WEEKS_HEADERS.length, 2, weeks, payload && payload.base);
+    var now = new Date();
     var last = sheet.getLastRow();
-    if (last > 1) sheet.getRange(2, 1, last - 1, WEEKS_HEADERS.length).clearContent();
-    if (weeks.length) {
-      var now = new Date();
-      var lines = weeks.map(function (one, at) {
-        return [
-          at + 1,
-          String(one.id || ''),
-          String(one.year || ''),
-          String(one.month || ''),
-          String(one.week || ''),
-          JSON.stringify(one.rows || []),
-          who,
-          now
-        ];
+    var sheetLines = last > 1 ? sheet.getRange(2, 1, last - 1, WEEKS_HEADERS.length).getValues() : [];
+    var ctx = { known: {}, sentCards: {}, drops: drops, trash: [], who: who, now: now };
+    var ids = Array.isArray(payload && payload.baseIds) ? payload.baseIds
+      : (Array.isArray(payload && payload.baseCards) ? payload.baseCards : []);
+    ids.forEach(function (id) { ctx.known[String(id)] = true; });
+    var sent = {};
+    weeks.forEach(function (week) {
+      sent[String(week.id || '')] = true;
+      (week.rows || []).forEach(function (card) { if (card && card.id) ctx.sentCards[String(card.id)] = true; });
+    });
+    var baseCards = (payload && payload.baseCards && !Array.isArray(payload.baseCards)) ? payload.baseCards : {};
+
+    // 카드는 칸마다 시트 것과 합친다 — 남이 그 사이 고친 칸 · 적은 카드를 지킨다
+    var stats = weeksMerge_(sheetLines, weeks, payload, ctx);
+
+    var out = weeks.map(function (one) {
+      return [0, String(one.id || ''), String(one.year || ''), String(one.month || ''), String(one.week || ''),
+        JSON.stringify(one.rows || []), who, now];
+    });
+    // 시트에 있는데 보낸 목록에 없는 주차
+    var keptWeeks = 0;
+    var droppedWeeks = 0;
+    sheetLines.forEach(function (line, at) {
+      var id = String(line[1] || '').trim();
+      if (!id || sent[id]) return;
+      var cards = weeksParseCards_(line[5]);
+      var stay = cards.filter(function (card) {
+        var cardId = String((card && card.id) || '');
+        return cardId && !ctx.sentCards[cardId];   // 다른 주차로 옮긴 카드는 뺀다
       });
-      sheet.getRange(2, 1, lines.length, WEEKS_HEADERS.length).setValues(lines);
-    }
-    if (kept.length) {
-      sheet.getRange(sheet.getLastRow() + 1, 1, kept.length, WEEKS_HEADERS.length).setValues(kept);
-    }
-    // 합친 결과를 돌려준다 — 화면이 남이 고친 것을 받아 보여 주고, 다음 저장의 base 로 쓴다
-    return { ok: true, saved: weeks.length, kept: kept.length,
+      if (drops && drops.weeks[id]) {
+        // 지운 사람이 본 그대로인 카드만 지운다. 그 뒤 남이 적거나 고친 카드는 주차째 남긴다.
+        var left = stay.filter(function (card) {
+          var cardId = String(card.id);
+          return !(ctx.known[cardId] && baseCards[cardId] && weeksSame_(baseCards[cardId], card));
+        });
+        stay.forEach(function (card) {
+          if (left.indexOf(card) < 0) ctx.trash.push(weeksTrashLine_(now, who, '카드 (주차 삭제)', line, card));
+        });
+        if (!left.length) {
+          ctx.trash.push(weeksTrashLine_(now, who, '주차', line, null));
+          droppedWeeks += 1;
+          return;
+        }
+        stay = left;
+      }
+      var copy = line.slice();
+      copy[5] = JSON.stringify(stay);
+      keptWeeks += 1;
+      out.splice(Math.min(at, out.length), 0, copy);   // 원래 있던 자리 근처에 둔다
+    });
+    out.forEach(function (line, at) { line[0] = at + 1; });
+
+    /* 안전망 — **어떤 길로든** 시트에서 빠지는 카드는 휴지통에 남긴다.
+       위의 [삭제] 말고도 '남이 지웠고 이 사람은 안 고쳤다'(weeksMerge_) 같은 길로 빠질 수 있다.
+       맞는 판단이어도 되살릴 자리는 있어야 한다. 다른 주차로 옮긴 카드는 빠진 것이 아니다. */
+    var afterIds = {};
+    out.forEach(function (line) {
+      weeksParseCards_(line[5]).forEach(function (card) { if (card && card.id) afterIds[String(card.id)] = true; });
+    });
+    var trashedIds = {};
+    ctx.trash.forEach(function (row) { if (row[5]) trashedIds[String(row[5])] = true; });
+    sheetLines.forEach(function (line) {
+      weeksParseCards_(line[5]).forEach(function (card) {
+        var cardId = String((card && card.id) || '');
+        if (!cardId || afterIds[cardId] || trashedIds[cardId]) return;
+        ctx.trash.push(weeksTrashLine_(now, who, '카드 (저장 중 빠짐)', line, card));
+        trashedIds[cardId] = true;
+      });
+    });
+
+    // 휴지통을 먼저 적는다 — 거기서 실패하면 시트는 건드리지 않는다
+    weeksTrash_(ctx.trash);
+    weeksSnapshot_(sheetLines, now);
+    if (last > 1) sheet.getRange(2, 1, last - 1, WEEKS_HEADERS.length).clearContent();
+    if (out.length) sheet.getRange(2, 1, out.length, WEEKS_HEADERS.length).setValues(out);
+
+    // 합친 결과를 돌려준다 — 화면이 남이 고친 것 · 남겨 둔 주차를 받아 보여 주고, 다음 저장의 base 로 쓴다
+    return { ok: true, saved: weeks.length, kept: keptWeeks,
       merged: stats.merged, revived: stats.revived, clashed: stats.clashed,
-      weeks: weeks.map(function (one) { return { id: String(one.id || ''), rows: one.rows || [] }; }),
+      dropped: stats.dropped, droppedWeeks: droppedWeeks, trashed: ctx.trash.length,
+      weeks: out.map(function (line) {
+        return { id: String(line[1] || ''), year: String(line[2] || ''), month: String(line[3] || ''),
+          week: String(line[4] || ''), rows: weeksParseCards_(line[5]) };
+      }),
       savedAt: new Date().toISOString() };
   } finally {
     lock.releaseLock();
@@ -2052,6 +2205,99 @@ function mediaPush_(payload) {
     setting: body.setting || '', manual: body.manual || 0 };
 }
 
+/* 미닉스 창구를 부르는 길 한 벌. 밀어넣기 · 빼기 · 믹스가 다 이 길을 쓴다 —
+   오류 말이 한 벌이어야 무엇이 잘못됐는지 늘 같은 말로 알 수 있다.
+   method 는 'get' 또는 'post', body 는 post 일 때만 쓴다. */
+function myPagesCall_(method, path, body) {
+  var options = {
+    method: method,
+    muteHttpExceptions: true,
+    headers: { 'x-media-key': mediaPushKey_() }
+  };
+  if (method === 'post') {
+    options.contentType = 'application/json; charset=utf-8';
+    options.payload = JSON.stringify(body || {});
+  }
+  var answer = UrlFetchApp.fetch(myPagesUrl_() + path, options);
+  var code = answer.getResponseCode();
+  var text = answer.getContentText() || '';
+  var got = null;
+  try { got = JSON.parse(text); } catch (error) { got = null; }
+
+  if (code === 401 && /not logged in/i.test(text)) {
+    throw new Error('미닉스 워크스페이스가 로그인 검사에서 막았습니다 — 창구가 로그인 검사 뒤에 있는 옛 서버입니다 (미닉스 쪽 배포가 필요합니다).');
+  }
+  if (code === 401) {
+    throw new Error('미닉스 워크스페이스가 열쇠를 거절했습니다 — 양쪽 MEDIA_PUSH_KEY 가 같은 값인지 확인해 주세요.');
+  }
+  if (code === 503) {
+    throw new Error('미닉스 워크스페이스에 MEDIA_PUSH_KEY 가 아직 없습니다 (Render 환경변수에 넣고 다시 배포해 주세요).');
+  }
+  if (code === 404 && path.indexOf('/api/promo-list') !== 0) {
+    throw new Error('미닉스 워크스페이스에서 그 행사를 찾지 못했습니다.');
+  }
+  if (code === 404) {
+    throw new Error('미닉스 워크스페이스에 아직 그 창구가 없습니다 (미닉스 쪽 배포가 필요합니다).');
+  }
+  if (code >= 400 || !got || !got.ok) {
+    throw new Error('미닉스 워크스페이스 (HTTP ' + code + '): '
+      + ((got && got.error) || text.slice(0, 300)));
+  }
+  return got;
+}
+
+/* ── 매체믹스 (월별 예산 ↔ 미닉스) ──────────────────────────────
+
+   믹스는 **한 자리에만** 담는다 — 미닉스의 ops.mixByProduct[제품].mixPlan.
+   여기에 또 담으면 두 벌이 되어 곧 서로 어긋난다. 그래서 읽기도 쓰기도
+   미닉스에 물어보고, 세일즈마케팅 시트에는 **행사 ID 와 제품**만 적어 둔다.
+
+   행사 목록은 고르개에 쓴다. 자주 안 바뀌고 부를 때마다 행사를 전부 읽으므로
+   5분 담아 둔다 (미닉스 쪽도 5분 캐시다). */
+var MINIX_PROMOS_CACHE_SECONDS = 300;
+
+function minixPromos_(payload) {
+  var cache = CacheService.getScriptCache();
+  var fresh = !!(payload && payload.refresh);
+  if (!fresh) {
+    var kept = cache.get('minixPromos');
+    if (kept) {
+      try { return { ok: true, promos: JSON.parse(kept), kept: true }; }
+      catch (ignore) { /* 깨졌으면 다시 묻는다 */ }
+    }
+  }
+  var got = myPagesCall_('get', '/api/promo-list');
+  var promos = got.promos || [];
+  try { cache.put('minixPromos', JSON.stringify(promos), MINIX_PROMOS_CACHE_SECONDS); }
+  catch (ignore) { /* 너무 길면 못 담는다 — 그래도 돌려는 준다 */ }
+  return { ok: true, promos: promos, kept: false };
+}
+
+/* 그 행사의 믹스를 읽는다. product 를 주면 그 제품 하나만.
+   담아 두지 않는다 — 두 화면이 같은 값을 말해야 하므로 늘 지금 것을 읽는다. */
+function minixMixGet_(payload) {
+  var promoId = String((payload && payload.promoId) || '').trim();
+  if (!promoId) throw new Error('행사 ID 가 비어 있습니다 (미닉스 행사를 고르면 채워집니다).');
+  var product = String((payload && payload.product) || '').trim();
+  var path = '/api/promos/' + encodeURIComponent(promoId) + '/media-mix'
+    + (product ? '?product=' + encodeURIComponent(product) : '');
+  var got = myPagesCall_('get', path);
+  return { ok: true, promoId: promoId, promo: got.promo || '',
+    products: got.products || [], mix: got.mix || {} };
+}
+
+/* 그 행사·그 제품의 믹스를 쓴다. 미닉스는 그 제품 칸만 겹쳐 쓴다. */
+function minixMixPut_(payload) {
+  var promoId = String((payload && payload.promoId) || '').trim();
+  var product = String((payload && payload.product) || '').trim();
+  if (!promoId) throw new Error('행사 ID 가 비어 있습니다 (미닉스 행사를 고르면 채워집니다).');
+  if (!product) throw new Error('제품이 비어 있습니다.');
+  if (!payload || !payload.plan) throw new Error('보낼 믹스가 비어 있습니다.');
+  var got = myPagesCall_('post', '/api/promos/' + encodeURIComponent(promoId) + '/media-mix',
+    { product: product, plan: payload.plan, by: String((payload && payload.by) || '') });
+  return { ok: true, promoId: promoId, product: product, promo: got.promo || '' };
+}
+
 /* 짝을 풀 때 — 그 행사에 밀어넣었던 파일의 숫자를 미닉스에서 뺀다.
    payload: { promoId, product, files: ['파일명', …], by }
    미닉스는 그 파일이 넣은 줄만 빼고, 손으로 올린 파일은 건드리지 않는다. */
@@ -2128,7 +2374,9 @@ var RESULT_GROUPS = [
      omni_purchase 를 먼저 보면 그 몫이 빠져 화면보다 적게 나온다.
      purchaseValue_ 도 이 차례를 그대로 쓰므로 전환값(구매매출)도 같은 자리에서 온다. */
   { key: 'purchase', types: ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase', 'onsite_web_purchase'] },
-  { key: 'addToCart', types: ['omni_add_to_cart', 'offsite_conversion.fb_pixel_add_to_cart', 'add_to_cart'] },
+  /* 장바구니도 구매와 같은 까닭으로 **'공유 항목이 포함된 장바구니 담기'(add_to_cart)** 를 맨 앞에 둔다.
+     omni_add_to_cart 를 먼저 보면 공유된 게시물로 일어난 담기가 빠져 관리자 화면보다 적게 나왔다 (11/18). */
+  { key: 'addToCart', types: ['add_to_cart', 'omni_add_to_cart', 'offsite_conversion.fb_pixel_add_to_cart'] },
   { key: 'lead', types: ['lead', 'offsite_conversion.fb_pixel_lead', 'onsite_conversion.lead_grouped'] },
   /* 커스텀 이벤트 (맞춤 이벤트). 광고세트가 promoted_object 의 custom_event_str 로
      최적화하는 캠페인들이 여기 걸린다 — lead_Alarm 계열이 그렇다. 이걸 안 세면
@@ -2278,6 +2526,9 @@ function handleAction_(payload) {
     if (payload.action === 'partTabs') return partTabs_();
     if (payload.action === 'mediaPush') return mediaPush_(payload);
     if (payload.action === 'mediaUnpush') return mediaUnpush_(payload);
+    if (payload.action === 'minixPromos') return minixPromos_(payload);
+    if (payload.action === 'minixMixGet') return minixMixGet_(payload);
+    if (payload.action === 'minixMixPut') return minixMixPut_(payload);
     // 카페24 — 아침에 쌓아 둔 카페24주문 탭을 읽어 상품별 주문 건수를 센다
     if (payload.action === 'cafe24Lookup') return cafe24Lookup_(payload);
     if (payload.action === 'cafe24CaAppend') return cafe24CaAppend_(payload);
@@ -2312,6 +2563,54 @@ function tokenShape_() {
   var token = cleanToken_(PropertiesService.getScriptProperties().getProperty('META_ACCESS_TOKEN'));
   if (!token) return '스크립트 속성이 비어 있습니다';
   return token.length + '자, ' + token.slice(0, 4) + '… 로 시작';
+}
+
+/* 지금 **스크립트 속성에 들어 있는** 토큰이 어떤 것인지 편집기에서 바로 본다.
+
+   내 PC 의 env 파일과 스크립트 속성이 다를 수 있다. 실제로 광고를 만드는 건
+   스크립트 속성 쪽이므로, 까닭을 따질 때는 이쪽을 봐야 한다.
+   편집기에서 이 함수를 고르고 실행 → 실행 기록(로그)에 나온다.
+   토큰 값은 찍지 않는다 — 길이와 앞 4글자뿐이다. */
+function 메타토큰확인() {
+  var out = ["토큰 모양 : " + tokenShape_()];
+  var info = {};
+  try {
+    info = graph_('/debug_token', { input_token: metaToken_() }).data || {};
+  } catch (error) {
+    out.push('토큰을 물어보지 못했습니다 : ' + (error && error.message));
+    Logger.log(out.join('\n'));
+    return out.join('\n');
+  }
+  out.push('종류     : ' + (info.type || '(모름)'));
+  out.push('앱       : ' + (info.app_id || '(모름)'));
+  out.push('살아있나 : ' + (info.is_valid === false ? '아니요' : '예'));
+  out.push('만료     : ' + (info.expires_at ? new Date(info.expires_at * 1000) : '없음'));
+  out.push('권한     : ' + ((info.scopes || []).join(', ') || '(없음)'));
+  if (String(info.type || '') === 'PAGE') {
+    var who = info.profile_id || '';
+    var name = '';
+    try { name = String(graph_('/' + who, { fields: 'name' }).name || ''); } catch (ignore) { }
+    out.push('');
+    out.push('→ 이 토큰은 **페이지 토큰** 입니다 — 페이지 「' + (name || who) + '」(' + who + ') 로만 광고를 만들 수 있습니다.');
+    out.push('   다른 페이지로 내보내려면 시스템 사용자 토큰으로 바꾸셔야 합니다.');
+  } else {
+    out.push('');
+    out.push('→ 페이지 토큰이 아닙니다. 자산으로 받은 페이지라면 어느 쪽으로든 게시할 수 있습니다.');
+  }
+  Logger.log(out.join('\n'));
+  return out.join('\n');
+}
+
+/* 토큰을 바꾼 뒤 **기억해 둔 옛 결과**를 지운다 (편집기에서 실행).
+   옛 판(11/27-6 전)은 '이 토큰이 어느 페이지 것인가' 를 열쇠 하나(metaTokenPage)에
+   6시간 담아 둬서, 토큰을 시스템 사용자 것으로 바꿔도 그동안 미닉스 페이지 토큰으로 보고 막았다.
+   스크립트 캐시는 배포 판과 상관없이 한 벌이라, 여기서 지우면 돌고 있는 웹앱에도 바로 먹는다. */
+function 메타캐시비우기() {
+  var cache = CacheService.getScriptCache();
+  cache.removeAll(['metaTokenPage', 'metaAccounts']);
+  var line = '메타 토큰 기억을 지웠습니다 — 다시 세팅해 보세요.';
+  Logger.log(line);
+  return line;
 }
 
 // path 가 http 로 시작하면 (다음 쪽 주소) 그대로 부른다.
@@ -2613,6 +2912,24 @@ function metaCatalogStop_(campaignId) {
     + '옆 광고세트의 제품 세트로도 넣지 못했습니다 — '
     + '캠페인명을 다르게 적어 새 캠페인으로 만들어 주세요 (또는 Ads Manager 에서 직접 추가해 주세요).';
 }
+/* 메타 조회를 한도 초과(429 · code 4/17/32/613 · 'too many calls')면 잠깐 쉬고 다시 묻는다.
+   예전에는 한 번 막히면 조용히 버려서, 물려받을 픽셀을 못 보고 빈 홍보 개체로 보냈다. */
+function metaGraphRetry_(call) {
+  var last = null;
+  for (var at = 0; at < 3; at += 1) {
+    try { return call(); } catch (error) {
+      last = error;
+      var text = String((error && error.message) || error);
+      if (!/429|too many|limit|한도|요청 수|code (4|17|32|613)\b/i.test(text)) throw error;
+      Utilities.sleep(2000 * (at + 1));
+    }
+  }
+  throw last;
+}
+
+// 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
+var META_MAKE_BUILD = '11/27-8';
+
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
   return !!(one && typeof one === 'object' && (one.product_set_id || one.product_catalog_id));
@@ -2682,6 +2999,15 @@ function metaAnswer_(response, where) {
   var code = response.getResponseCode();
   if (body.error) {
     var reason = body.error.error_user_msg || body.error.message || JSON.stringify(body.error);
+    /* 메타의 error_user_msg 는 「문제가 발생했습니다. 나중에 다시 시도하세요」 처럼
+       아무것도 안 알려 줄 때가 있다. 그럴 때 속의 말과 번호를 함께 적어 둔다 —
+       그 번호(code/subcode)가 찾아볼 수 있는 유일한 끈이다. */
+    if (body.error.error_user_msg && body.error.message
+      && body.error.message !== body.error.error_user_msg) {
+      reason += ' [' + body.error.message
+        + ' · code ' + (body.error.code === undefined ? '-' : body.error.code)
+        + ' · subcode ' + (body.error.error_subcode || '-') + ']';
+    }
     // 토큰에 만들기 권한이 없을 때가 가장 흔하다. 무엇을 하면 되는지 함께 적는다.
     if (/permission|ads_management|OAuth/i.test(reason)) {
       reason += ' — 광고를 만들려면 토큰에 ads_management 권한이 있어야 합니다 '
@@ -2693,6 +3019,52 @@ function metaAnswer_(response, where) {
   return body;
 }
 
+/* 이 토큰으로 그 페이지로 게시할 수 있나.
+
+   지금 쓰는 토큰이 **페이지 토큰**이면 제 페이지로만 게시할 수 있다. 다른 페이지를
+   고르면 메타는 크리에이티브를 안 만들어 주는데, 돌려주는 말이
+   「문제가 발생했습니다. 나중에 다시 시도하세요」 뿐이라 까닭을 알 수가 없다
+   (2026-11-19 에 소재 다섯이 모두 이 말로 실패했다 — 고른 페이지가 가사노동해방소였고
+    토큰은 미닉스 페이지의 것이었다).
+
+   그래서 **묻기 전에** 가른다. 토큰이 사용자 · 시스템 사용자 것이면 여러 페이지를
+   다룰 수 있으므로 그냥 보낸다 — 막아야 할 것은 페이지 토큰일 때 하나뿐이다. */
+function metaPageAllowed_(pageId) {
+  var mine = metaTokenPage_();
+  if (!mine.id || String(mine.id) === String(pageId)) return;
+  throw new Error('이 토큰으로는 그 페이지로 광고를 만들 수 없습니다. '
+    + '지금 토큰은 페이지 「' + (mine.name || mine.id) + '」(' + mine.id + ') 의 것인데, '
+    + '화면에서 고른 게시 주체는 ' + pageId + ' 입니다. '
+    + '— 그 페이지로 그대로 내보내려면 화면에서 대표 계정을 「' + (mine.name || mine.id) + '」 로 바꾸시고, '
+    + '두 페이지를 다 쓰시려면 스크립트 속성 META_ACCESS_TOKEN 을 '
+    + '두 페이지가 다 들어 있는 **시스템 사용자 토큰**(ads_management)으로 바꿔 주세요.');
+}
+
+/* 토큰이 어느 페이지 것인가. 페이지 토큰이 아니면 빈 값을 돌려준다.
+   소재마다 물으면 왕복이 늘어나니 잠깐 담아 둔다. */
+function metaTokenPage_() {
+  var cache = CacheService.getScriptCache();
+  /* 담아 두는 열쇠에 **토큰 지문**을 넣는다. 예전에는 열쇠가 하나라 토큰을 시스템 사용자
+     토큰으로 바꿔도 6시간 동안 옛 결과(미닉스 페이지 토큰)를 믿고 다른 페이지를 막았다. */
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(metaToken_()));
+  var mark = digest.slice(0, 8).map(function (b) { return ((b + 256) % 256).toString(16); }).join('');
+  var cacheKey = 'metaTokenPage:' + mark;
+  var kept = cache.get(cacheKey);
+  if (kept) { try { return JSON.parse(kept); } catch (ignore) { /* 깨졌으면 다시 */ } }
+  var out = { id: '', name: '' };
+  try {
+    var info = (graph_('/debug_token', { input_token: metaToken_() }).data) || {};
+    if (String(info.type || '') === 'PAGE' && info.profile_id) {
+      out.id = String(info.profile_id);
+      try { out.name = String(graph_('/' + out.id, { fields: 'name' }).name || ''); }
+      catch (ignore) { /* 이름은 없어도 된다 */ }
+    }
+  } catch (error) { return out; }   // 못 물어보면 막지 않는다 (되던 일을 막는 쪽이 더 나쁘다)
+  try { cache.put(cacheKey, JSON.stringify(out), META_STORY_CACHE_SECONDS); }
+  catch (ignore) { /* 거들기다 */ }
+  return out;
+}
+
 /* 게시 주체를 찾는다.
    스크립트 속성 META_PAGE_ID · META_IG_USER_ID 가 있으면 그것을 쓴다.
    없으면 계정이 이미 만들어 둔 크리에이티브에서 page_id · instagram_user_id 를 꺼낸다 —
@@ -2702,6 +3074,7 @@ function metaStory_(account, payload) {
      옛 화면은 안 보내므로 아래 길(스크립트 속성 → 토큰 → 기존 소재)로 찾는다. */
   var chosenPage = String((payload && payload.pageId) || '').replace(/[^0-9]/g, '');
   if (chosenPage) {
+    metaPageAllowed_(chosenPage);
     var chosenIg = String((payload && payload.igId) || '').replace(/[^0-9]/g, '');
     return { pageId: chosenPage, igId: chosenIg, from: '화면에서 고른 대표 계정' };
   }
@@ -2786,7 +3159,13 @@ function metaMake_(payload) {
   if (budgetType === 'lifetime' && !(end > 0)) throw new Error('총예산을 쓰려면 종료일시가 있어야 합니다.');
   if (end > 0 && end <= start) throw new Error('종료일시가 시작일시보다 빠르거나 같습니다.');
 
-  var log = [];
+  // 맨 첫 줄에 서버 판을 적는다 — 진행 상자만 보고도 웹앱이 새 버전으로 배포됐는지 알 수 있게
+  var log = ['서버 판 ' + META_MAKE_BUILD];
+
+  /* 게시 주체(대표 계정)를 **무엇이든 만들기 전에** 가린다.
+     예전에는 캠페인 · 광고세트를 다 만든 뒤에 물어서, 토큰이 그 페이지를 못 쓰면
+     (미닉스 페이지 토큰으로 가사노동해방소를 고른 때) 빈 캠페인 · 광고세트만 남기고 멈췄다. */
+  var story = metaStory_(account, payload);
 
   // ① 캠페인 — 이름이 같은 것이 있으면 그것을 쓴다
   var campaignId = '';
@@ -2813,11 +3192,17 @@ function metaMake_(payload) {
   /* 이미 있는 캠페인이 **캠페인 예산(CBO)** 이면 광고세트에 예산을 넣으면 안 된다 —
      메타가 '광고 세트 예산 또는 캠페인 예산만 설정할 수 있습니다' 로 되돌려준다. */
   var campaignBudget = '';
+  /* 이미 있는 캠페인이면 **그 캠페인의 목적**을 쓴다 — 화면에서 고른 목적과 다를 수 있다.
+     판매(OUTCOME_SALES) 캠페인은 최적화가 무엇이든 광고세트에 픽셀(홍보 개체)을 요구한다. */
+  var campaignObjective = objective;
   if (campaignId) {
     try {
-      var cb = graph_('/' + campaignId, { fields: 'daily_budget,lifetime_budget' });
+      var cb = metaGraphRetry_(function () {
+        return graph_('/' + campaignId, { fields: 'daily_budget,lifetime_budget,objective' });
+      });
       if (Number(cb.daily_budget) > 0) campaignBudget = '일예산 ' + cb.daily_budget + '원';
       else if (Number(cb.lifetime_budget) > 0) campaignBudget = '총예산 ' + cb.lifetime_budget + '원';
+      if (cb.objective) campaignObjective = String(cb.objective);
     } catch (error) { /* 못 읽으면 아래에서 메타 답을 보고 한 번 더 해 본다 */ }
   }
 
@@ -2855,8 +3240,10 @@ function metaMake_(payload) {
     try {
       /* 하나만 보지 않는다 — 먼저 잡히는 광고세트에 픽셀이 없을 수 있다.
          여럿을 보고 **픽셀이 붙은 광고세트**를 고른다. */
-      var sample = graphAll_('/' + campaignId + '/adsets',
-        { fields: 'promoted_object,optimization_goal,billing_event', limit: 25 }, 1);
+      var sample = metaGraphRetry_(function () {
+        return graphAll_('/' + campaignId + '/adsets',
+          { fields: 'promoted_object,optimization_goal,billing_event', limit: 25 }, 1);
+      });
       var pick = null;
       for (var s = 0; s < sample.length; s += 1) {
         var raw = sample[s].promoted_object || {};
@@ -2887,20 +3274,56 @@ function metaMake_(payload) {
        옆이 모두 제품 세트를 쓰면 붙인 쪽을 먼저, 섞여 있으면 뗀 쪽을 먼저 보낸다. */
     var bases = [];
     var pixelName = {};
+    var pixelMiss = [];   // 픽셀을 못 찾은 까닭 (멈출 때 함께 알려 준다)
     if (promoted) bases.push(JSON.parse(promoted));
-    if (optGoal === 'OFFSITE_CONVERSIONS') {
+    /* 판매 캠페인이면 최적화가 전환이 아니어도 픽셀을 붙여야 한다
+       ('광고 세트의 홍보 개체를 선택하세요' · subcode 1815430). */
+    var needPixel = optGoal === 'OFFSITE_CONVERSIONS' || campaignObjective === 'OUTCOME_SALES';
+    if (needPixel) {
       var want = bases[0] || {};
+      var addPixel = function (id, name) {
+        id = String(id || '');
+        if (!id) return;
+        if (name && !pixelName[id]) pixelName[id] = String(name);
+        var mine = { pixel_id: id, custom_event_type: want.custom_event_type || 'PURCHASE' };
+        if (want.custom_event_str) mine.custom_event_str = want.custom_event_str;
+        bases.push(mine);
+      };
+      // 손으로 적어 둔 픽셀(스크립트 속성 META_PIXEL_<계정번호>)이 있으면 그것도 써 본다
+      var fixedPixel = String(PropertiesService.getScriptProperties()
+        .getProperty('META_PIXEL_' + account.replace(/^act_/, '')) || '').trim();
+      if (/^\d+$/.test(fixedPixel)) addPixel(fixedPixel, '스크립트 속성');
       try {
-        graphAll_('/' + account + '/adspixels', { fields: 'id,name', limit: 10 }, 1)
-          .forEach(function (one) {
-            if (!one || !one.id) return;
-            pixelName[String(one.id)] = String(one.name || '');
-            var mine = { pixel_id: String(one.id),
-              custom_event_type: want.custom_event_type || 'PURCHASE' };
-            if (want.custom_event_str) mine.custom_event_str = want.custom_event_str;
-            bases.push(mine);
+        var pixels = metaGraphRetry_(function () {
+          return graphAll_('/' + account + '/adspixels', { fields: 'id,name', limit: 10 }, 1);
+        });
+        pixels.forEach(function (one) { if (one && one.id) addPixel(one.id, one.name); });
+        if (!pixels.length) pixelMiss.push('계정에 연결된 픽셀 목록이 비어 있음');
+      } catch (error) {
+        pixelMiss.push('픽셀 목록을 못 읽음 (' + String((error && error.message) || error) + ')');
+      }
+      /* 계정 픽셀 목록에 안 보여도(비즈니스에서 공유받은 픽셀 등) 다른 캠페인 광고세트가
+         쓰고 있는 픽셀은 쓸 수 있다 — 계정 전체 광고세트에서 픽셀을 모은다. */
+      if (!bases.some(function (one) { return one && one.pixel_id; })) {
+        try {
+          var seen = {};
+          metaGraphRetry_(function () {
+            return graphAll_('/' + account + '/adsets', { fields: 'promoted_object', limit: 100 }, 2);
+          }).forEach(function (one) {
+            var raw = (one && one.promoted_object) || {};
+            /* 29cm 처럼 공유받은 픽셀은 **제품 세트와 함께여야** 받아 준다 (픽셀만 보내면
+               '픽셀 ID를 사용할 권한이 없습니다'). 그래서 제품 세트도 같이 물려받는다. */
+            if (!productSet && raw.pixel_id && raw.product_set_id) productSet = String(raw.product_set_id);
+            if (!raw.pixel_id || seen[raw.pixel_id]) return;
+            seen[raw.pixel_id] = true;
+            if (!bases.length) want = metaPromotedClean_(raw) || {};
+            addPixel(raw.pixel_id, '');
           });
-      } catch (error) { /* 픽셀 목록을 못 읽으면 물려받은 것만 써 본다 */ }
+          if (!Object.keys(seen).length) pixelMiss.push('계정의 다른 광고세트에도 픽셀이 없음');
+        } catch (error) {
+          pixelMiss.push('계정 광고세트를 못 읽음 (' + String((error && error.message) || error) + ')');
+        }
+      }
     }
     var setFirst = !!productSet && !sawPlain;
     var tries = [];
@@ -2954,6 +3377,18 @@ function metaMake_(payload) {
     // 글자로 굳혀서 넣는다 (메타는 유닉스 초를 받는다).
     if (start > 0) params.start_time = String(start);
     if (end > 0) params.end_time = String(end);
+    /* 기여 설정 — 클릭 후 7일 · 조회 후 1일 · 참여한 조회 후 1일 (기존 29cm 광고세트와 같은 값).
+       전환 최적화에서만 이 조합을 받아 준다. 링크클릭 등은 메타가 '클릭 1일'만 허용해
+       '조회 기여 기간 오류'(subcode 1885501)로 돌려주므로 넣지 않는다. */
+    var attribution = '';
+    if (optGoal === 'OFFSITE_CONVERSIONS') {
+      attribution = JSON.stringify([
+        { event_type: 'CLICK_THROUGH', window_days: 7 },
+        { event_type: 'VIEW_THROUGH', window_days: 1 },
+        { event_type: 'ENGAGED_VIDEO_VIEW', window_days: 1 }
+      ]);
+      params.attribution_spec = attribution;
+    }
     var budgetKey = budgetType === 'lifetime' ? 'lifetime_budget' : 'daily_budget';
     // 캠페인 예산이면 예산과 입찰 전략은 캠페인 것을 따른다
     if (campaignBudget) delete params.bid_strategy;
@@ -2982,7 +3417,15 @@ function metaMake_(payload) {
           t -= 1; tried -= 1;
           continue;
         }
-        if (!/픽셀|pixel|제품 세트|product set/i.test(trouble)) break;
+        // 기여 설정이 막히면 빼고 같은 후보로 다시 (광고세트는 만들고, 빠진 것을 알려 준다)
+        if (params.attribution_spec && /기여|attribution|1885501/i.test(trouble)) {
+          delete params.attribution_spec;
+          attribution = '';
+          log.push('기여 설정(클릭 7일 · 조회 1일 · 참여 1일)을 메타가 받지 않아 기본값으로 만듭니다 — ' + trouble);
+          t -= 1; tried -= 1;
+          continue;
+        }
+        if (!/픽셀|pixel|제품 세트|product set|홍보 개체|promoted.?object|1815430/i.test(trouble)) break;
       }
     }
     // 제품 세트를 붙여도 떼어도 안 됐다 — 자동세팅으로는 넣을 수 없는 캠페인이다
@@ -2991,16 +3434,27 @@ function metaMake_(payload) {
         + tries.slice(0, tried).map(pixelOf).join(' · ') + ']');
     }
     if (!group) {
+      // 홍보 개체(픽셀)가 없어서 막혔으면 왜 못 찾았는지를 먼저 말한다
+      var noPixel = /홍보 개체|promoted.?object|1815430/i.test(trouble)
+        && !tries.some(function (text) { return text.indexOf('pixel_id') >= 0; });
       // 메타가 어느 값을 물고 늘어지는지 알 수 있게, 써 본 픽셀과 보낸 시각을 함께 적는다.
-      throw new Error(trouble
+      throw new Error((noPixel ? '광고세트에 붙일 픽셀을 찾지 못했습니다 ('
+          + (pixelMiss.join(' · ') || '물려받을 광고세트 없음') + ') — '
+          + '스크립트 속성 META_PIXEL_' + account.replace(/^act_/, '')
+          + ' 에 픽셀 ID 를 적어 주거나, 이 계정에 픽셀을 연결해 주세요. ' : '')
+        + trouble
         + (tried > 1 ? ' [써 본 픽셀 — '
           + tries.slice(0, tried).map(pixelOf).join(' · ') + ']' : '')
         + ' [보낸 값 — 시작 ' + (params.start_time || '(없음)')
         + ' · 종료 ' + (params.end_time || '(없음)')
         + ' · 받은 값 ' + JSON.stringify(String(payload.startAt || '')) + ' ~ '
-        + JSON.stringify(String(payload.endAt || '')) + ']');
+        + JSON.stringify(String(payload.endAt || '')) + ']'
+        // 배포가 새 버전인지 오류 문구만 보고 알 수 있게 (이 표시가 없으면 옛 버전이 돌고 있는 것)
+        + ' [서버 ' + META_MAKE_BUILD + ' · 써 본 값 ' + tried + '개: '
+        + tries.slice(0, tried).map(pixelOf).join(' · ') + ']');
     }
     if (usedPixel) log.push('픽셀을 붙였습니다 (' + pixelOf(usedPixel) + ')');
+    if (attribution) log.push('기여 설정: 클릭 후 7일 · 조회 후 1일 · 참여한 조회 후 1일');
     if (sawCatalog && usedPixel.indexOf('product_set_id') < 0) {
       log.push('옆 광고세트의 제품 세트는 붙이지 않았습니다 (없이도 들어갔습니다)');
     }
@@ -3020,7 +3474,6 @@ function metaMake_(payload) {
     if (names.length) log.push('광고세트에 이미 있는 광고 ' + names.length + '건은 건너뜁니다');
   } catch (error) { /* 못 읽으면 그냥 만든다 */ }
 
-  var story = metaStory_(account, payload);
   log.push('게시 주체: 페이지 ' + story.pageId
     + (story.igId ? ' · 인스타 ' + story.igId : '') + ' (' + story.from + ')');
 
@@ -5568,12 +6021,21 @@ function kakaoTree_(payload) {
   var groupJobs = campaigns.map(function (one) {
     return { key: 'g' + one.id, path: '/adGroups', params: { campaignId: one.id, config: 'ON,OFF' } };
   });
-  var details = kakaoMany_(detailJobs, account);
-  var groups = kakaoMany_(groupJobs, account);
+  // 한꺼번에 물으면 카카오가 일부를 '너무 잦다(429)' 로 돌려보낸다. kakaoMany_ 는 그것을 조용히 버리므로
+  // 빠진 것만 하나씩 다시 묻는다 (kakao_ 는 429 를 쉬었다 되묻는다).
+  // 안 그러면 종류를 모르는 캠페인이 '비즈보드가 아닌 것' 으로 걸러져 켜진 캠페인이 목록에서 빠진다.
+  /* 다시 묻는 것은 **켜진 캠페인만** 한다. 꺼진 캠페인까지 하나씩 되물으면 계정에 캠페인이
+     수백 개라 그것만으로 카카오 한도를 다 쓰고, 바로 뒤의 기준 광고그룹 조회가 거절된다. */
+  var live = {};
+  campaigns.forEach(function (one) { if (one.config === 'ON') live['c' + one.id] = live['g' + one.id] = true; });
+  var details = kakaoManySure_(detailJobs, account, live);
+  var groups = kakaoManySure_(groupJobs, account, live);
+  var missing = 0;
 
   var rows = campaigns.map(function (one) {
     var detail = details['c' + one.id] || {};
-    var goal = detail.campaignTypeGoal || {};
+    var goal = detail.campaignTypeGoal || one.campaignTypeGoal || {};
+    if (one.config === 'ON' && (!goal.campaignType || !groups['g' + one.id])) missing += 1;
     return {
       id: String(one.id),
       name: one.name || String(one.id),
@@ -5586,9 +6048,25 @@ function kakaoTree_(payload) {
     };
   });
 
-  var result = { ok: true, source: 'kakao', account: account, campaigns: rows };
-  cachePut_(cache, key, JSON.stringify(result), KAKAO_TREE_CACHE_SECONDS);
+  var result = { ok: true, source: 'kakao', account: account, campaigns: rows, missing: missing };
+  /* 덜 읽은 목록은 **2분만** 담아 둔다 — 30분 담으면 빠진 채로 오래 보이고,
+     아예 안 담으면 부를 때마다 수백 번을 다시 물어 카카오 한도를 다 쓴다. */
+  cachePut_(cache, key, JSON.stringify(result), missing ? 120 : KAKAO_TREE_CACHE_SECONDS);
   return result;
+}
+
+// kakaoMany_ 로 한꺼번에 묻고, 답이 안 온 것만 하나씩 다시 묻는다.
+// only 를 주면 그 열쇠만 다시 묻는다 (나머지는 빈 채로 둔다).
+function kakaoManySure_(jobs, account, only) {
+  var out = kakaoMany_(jobs, account);
+  jobs.forEach(function (job) {
+    if (out[job.key]) return;
+    if (only && !only[job.key]) return;
+    try {
+      out[job.key] = kakao_(job.path, job.params, account);
+    } catch (error) { /* 지워졌거나 볼 수 없는 것 — 비워 둔다 */ }
+  });
+  return out;
 }
 
 // 틀로 고른 캠페인 · 광고그룹의 설정을 그대로 돌려준다 (타겟팅 · 게재지면 · 입찰까지).
@@ -5682,17 +6160,31 @@ function kakaoBase_(account, kind, goal, refresh) {
   var same = goal ? mine.filter(function (one) { return one.goal === goal; }) : [];
   var pool = same.length ? same : mine;
   pool.sort(function (a, b) { return Number(b.id) - Number(a.id); });
-  var campaign = pool[0];
-  var groups = campaign.groups.slice().sort(function (a, b) { return Number(b.id) - Number(a.id); });
 
-  var got = kakaoMany_([
-    { key: 'campaign', path: '/campaigns/' + campaign.id },
-    { key: 'group', path: '/adGroups/' + groups[0].id }
-  ], account);
-  if (!got.campaign || !got.group) throw new Error('기준 광고그룹 설정을 못 읽었습니다.');
-  return { campaign: got.campaign, group: got.group, groupName: groups[0].name,
-    campaignName: campaign.name, matchedGoal: same.length > 0 };
+  /* 기준은 **하나씩 직접** 묻는다 (kakao_ 는 '너무 잦다(429)' 면 쉬었다 되묻는다).
+     예전에는 한꺼번에 물어 거절된 답을 조용히 버리고 '못 읽었습니다' 만 띄웠다 —
+     캠페인 목록을 읽느라 요청을 많이 보낸 직후라 자주 그랬다.
+     가장 최근 것을 못 읽으면(지워졌거나 권한이 없으면) 그다음 최근 것을 본뜬다. */
+  var tried = 0;
+  var reason = '';
+  for (var c = 0; c < pool.length && tried < KAKAO_BASE_TRIES; c += 1) {
+    var campaign = pool[c];
+    var groups = campaign.groups.slice().sort(function (a, b) { return Number(b.id) - Number(a.id); });
+    var campaignBody = null;
+    try { campaignBody = kakao_('/campaigns/' + campaign.id, null, account); }
+    catch (error) { reason = String((error && error.message) || error); tried += 1; continue; }
+    for (var g = 0; g < groups.length && tried < KAKAO_BASE_TRIES; g += 1) {
+      tried += 1;
+      try {
+        var groupBody = kakao_('/adGroups/' + groups[g].id, null, account);
+        return { campaign: campaignBody, group: groupBody, groupName: groups[g].name,
+          campaignName: campaign.name, matchedGoal: same.length > 0 };
+      } catch (error) { reason = String((error && error.message) || error); }
+    }
+  }
+  throw new Error('기준 광고그룹 설정을 못 읽었습니다 (' + tried + '개 시도) — ' + reason);
 }
+var KAKAO_BASE_TRIES = 6;
 
 /* 화면에서 고를 수 있는 게재지면 · 입찰형태를 모은다.
    카카오 문서의 코드를 외워 박아 두면 캠페인 유형마다 되고 안 되고가 갈려 400 이 난다.
@@ -5854,7 +6346,7 @@ function kakaoDefaults_(payload) {
   var base = kakaoBase_(account, payload.kind, payload.goal, !!payload.refresh);
 
   var sample = null;
-  var made = kakaoList_(kakaoMany_([{ key: 'list', path: '/creatives',
+  var made = kakaoList_(kakaoManySure_([{ key: 'list', path: '/creatives',
     params: { adGroupId: base.group.id, config: 'ON,OFF' } }], account).list);
   for (var i = 0; i < made.length; i += 1) {
     var one = kakaoMany_([{ key: 'one', path: '/creatives/' + made[i].id }], account).one;
@@ -5898,19 +6390,39 @@ function kakaoMake_(payload) {
   if (!beginDate) throw new Error('시작일이 비어 있습니다.');
   if (budget < 10000) throw new Error('일예산은 10,000원 이상이어야 합니다.');
 
-  // 같은 종류 × 목표로 마지막에 만든 광고그룹을 기준으로 삼는다 (사람이 고르지 않는다)
+  // ① 캠페인 — 이름이 같은 것이 있으면 그것을 쓴다
+  var campaignId = '';
+  var already = kakaoList_(kakao_('/campaigns', { config: 'ON,OFF' }, account, 0));
+  for (var i = 0; i < already.length; i += 1) {
+    if (String(already[i].name || '') === campaignName) { campaignId = String(already[i].id); break; }
+  }
+
+  /* ② 광고그룹 — 캠페인 안에 **이름이 같은 광고그룹이 있으면 그것을 쓰고 소재만 넣는다**
+     (메타 광고 세팅과 같은 규칙). 그 광고그룹의 설정 · 켜짐 상태는 건드리지 않는다.
+     이때는 새로 만들 것이 없으니 기준 광고그룹도 읽지 않는다. */
+  if (campaignId) {
+    var reusedGroup = '';
+    try {
+      var sameGroups = kakaoList_(kakao_('/adGroups', { campaignId: campaignId, config: 'ON,OFF' }, account, 0));
+      for (var g = 0; g < sameGroups.length; g += 1) {
+        if (String(sameGroups[g].name || '') === groupName) { reusedGroup = String(sameGroups[g].id); break; }
+      }
+    } catch (error) { /* 못 읽으면 새로 만든다 */ }
+    if (reusedGroup) {
+      return { ok: true, source: 'kakao', account: account, campaign: campaignId, group: reusedGroup,
+        off: false, reused: true,
+        log: ['캠페인은 이미 있는 것을 씁니다 (' + campaignId + ')',
+          '광고그룹은 이미 있는 것을 씁니다 (' + reusedGroup + ') — 설정은 그대로 두고 소재만 넣습니다'] };
+    }
+  }
+
+  // 새로 만들 것이 있을 때만 — 같은 종류 × 목표로 마지막에 만든 광고그룹을 기준으로 삼는다
   var base = kakaoBase_(account, payload.kind, payload.goal, false);
   var tpl = { campaign: base.campaign, group: base.group };
 
   var log = ['기준: ' + base.groupName + ' (' + base.campaignName + ')'
     + (base.matchedGoal ? '' : ' — 같은 목표가 없어 같은 유형에서 가져왔습니다')];
 
-  // ① 캠페인
-  var campaignId = '';
-  var already = kakaoList_(kakao_('/campaigns', { config: 'ON,OFF' }, account, 0));
-  for (var i = 0; i < already.length; i += 1) {
-    if (String(already[i].name || '') === campaignName) { campaignId = String(already[i].id); break; }
-  }
   if (campaignId) {
     log.push('캠페인은 이미 있는 것을 씁니다 (' + campaignId + ')');
   } else {
@@ -5926,7 +6438,7 @@ function kakaoMake_(payload) {
       + goal.campaignType + ' × ' + goal.goal + ')');
   }
 
-  // ② 광고그룹 — 틀 그대로, 이름 · 기간 · 예산만 새로
+  // ③ 광고그룹 새로 만들기 — 기준 그대로, 이름 · 기간 · 예산만 새로
   var from = tpl.group;
   var targeting = {};
   Object.keys(from.targeting || {}).forEach(function (key) {
@@ -6032,6 +6544,18 @@ function kakaoCreative_(payload) {
   if (!landing) throw new Error('랜딩 URL 이 없습니다: ' + name);
   if (!payload.image) throw new Error('그림이 실려 오지 않았습니다: ' + name);
 
+  /* 같은 이름의 소재가 이미 그 광고그룹에 있으면 만들지 않는다 (메타와 같은 규칙).
+     이미 있는 광고그룹을 쓸 때 같은 소재를 또 올리지 않게 하는 자리다. */
+  try {
+    var have = kakaoList_(kakao_('/creatives', { adGroupId: groupId, config: 'ON,OFF' }, account, 0));
+    for (var h = 0; h < have.length; h += 1) {
+      if (String(have[h].name || '') === name) {
+        return { ok: true, source: 'kakao', creative: String(have[h].id), name: name,
+          images: 0, skipped: true, note: '' };
+      }
+    }
+  } catch (error) { /* 못 읽으면 그냥 만든다 */ }
+
   var bytes = Utilities.base64Decode(String(payload.image));
   var blob = Utilities.newBlob(bytes, mime, fileName);
 
@@ -6043,10 +6567,12 @@ function kakaoCreative_(payload) {
     imageFile: blob
   };
   if (format === 'IMAGE_BANNER') {
-    /* 비즈보드는 **모바일 랜딩 URL 하나만** 보낸다 (카카오톡 안 지면이라 PC 가 없다).
-       예전에는 landingInfo.* 도 같이 보냈는데, 카카오가 그것을 'URL 이 아닌 다른 랜딩 유형'
-       으로 읽어 '랜딩 URL 과 다른 랜딩 유형은 동시에 요청할 수 없습니다' 로 400 을 줬다. */
-    form.mobileLandingUrl = landing;
+    /* 비즈보드도 이제 **반응형 랜딩 URL(rspvLandingUrl)** 하나로 보낸다.
+       2026-10 개정 뒤 모바일 랜딩 URL 만 보내면 '반응형 랜딩 URL 이 필요합니다' 로 400 이 난다.
+       랜딩 칸은 하나만 보낸다 — 둘 이상 보내면 '랜딩 URL 과 다른 랜딩 유형은 동시에 요청할 수
+       없습니다' 로 400 이 난다 (landingInfo.* 를 같이 보냈을 때 겪었다).
+       옛 방식만 받는 계정이 있을 수 있어, 반응형이 막히면 모바일 랜딩으로 한 번 더 해 본다. */
+    form.rspvLandingUrl = landing;
   } else {
     // 반응형 랜딩은 다른 URL 과 같이 못 쓴다 — 이것 하나만 보낸다
     form.rspvLandingUrl = landing;
@@ -6067,7 +6593,17 @@ function kakaoCreative_(payload) {
      세로 소재는 이름 뒤에 파일명의 (세로) 같은 꼬리를 붙여 짝을 알아보게 한다. */
   var extras = format === 'IMAGE_NATIVE' && Array.isArray(payload.extras)
     ? payload.extras.filter(function (one) { return one && one.image; }) : [];
-  var ids = [kakaoCreativeOne_(form, account, name)];
+  var first;
+  try {
+    first = kakaoCreativeOne_(form, account, name);
+  } catch (error) {
+    // 반응형 랜딩을 안 받는 비즈보드면 예전 길(모바일 랜딩)로 한 번 더
+    if (format !== 'IMAGE_BANNER' || !/랜딩|landing/i.test(String(error && error.message))) throw error;
+    delete form.rspvLandingUrl;
+    form.mobileLandingUrl = landing;
+    first = kakaoCreativeOne_(form, account, name);
+  }
+  var ids = [first];
   var failed = [];
   extras.forEach(function (one, at) {
     var extraName = String(one.fileName || '');
