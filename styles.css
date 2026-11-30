@@ -2143,6 +2143,10 @@ html.is-gated,html.is-gated body{overflow:hidden}
 .mx-list button.is-near b::after{content:'비슷함';margin-left:6px;font:600 9px inherit;color:#2f86d9}
 .mx-list button.is-on{background:#eef5fc}
 .mx-list small{color:#8c8c85;font-size:10px}
+.mx-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.mx-chips button{border:1px solid #e3e2dd;background:#fff;border-radius:999px;padding:4px 10px;font:500 11px inherit;color:#37352f;cursor:pointer}
+.mx-chips button:hover{background:#f6f6f3}
+.mx-chips button.is-on{background:#2f86d9;border-color:#2f86d9;color:#fff}
 
 /* GFA 적재가 멈췄을 때 뜨는 알림 — 로그인 가림막(login-gate)과 같은 결로 둔다.
    색은 이 화면의 변수(--line · --ink)를 쓴다. 다른 저장소에서 쓰던 --border · --text-body 를

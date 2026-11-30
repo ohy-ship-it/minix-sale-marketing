@@ -17765,6 +17765,7 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
      골라 준 짝(미닉스 행사 ID)은 월별 예산의 그 줄에 담아 두어 다음부터는 묻지 않는다. */
   let minixPick = '';      // 고르개를 연 줄 번호
   let minixBusy = false;   // 캘린더를 읽는 중
+  let minixSku = '';       // 고르개에서 SKU(행사제품)로 거른 것 — '' 이면 전체
 
   // 이름을 견주기 전에 띄어쓰기 · 괄호 · 가운뎃점 따위를 턴다.
   // '더 플렌더(MAX)' 와 '더 플렌더 MAX' 가 같은 제품인데 다르다고 나오면 짝이 안 맞는다.
@@ -17772,9 +17773,15 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
   const calKey = (text) => String(text || '').toLowerCase().split('')
     .filter((one) => CAL_DROP.indexOf(one) < 0).join('');
 
-  const pullCalendar = () => {
+  // 캘린더 '행사제품' 한 칸에 제품이 여럿(쉼표 · 슬래시 · 줄바꿈)일 수 있다 — 낱개로 쪼갠다.
+  const calProducts = (one) => String(one.product || '').split(/[,\/·、\n]+/)
+    .map((name) => name.trim()).filter(Boolean);
+
+  const pullCalendar = (refresh) => {
     if (calAt === month) return Promise.resolve(calRows);
-    return askSheet({ action: 'promoCalendar', month: month })
+    // 다시 읽기는 Apps Script 의 5분 캐시를 건너뛴다 (방금 미닉스에 등록한 행사가 안 보이던 까닭)
+    return askSheet(refresh ? { action: 'promoCalendar', month: month, refresh: true }
+      : { action: 'promoCalendar', month: month })
       .then((body) => {
         const cols = body.columns || [];
         const at = (name) => cols.indexOf(name);
@@ -17981,10 +17988,29 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
       if (ev && e === ev) n += 8;
       else if (ev && e && (e.indexOf(ev) >= 0 || ev.indexOf(e) >= 0)) n += 4;
       if (ch && calKey(one.channel) === ch) n += 2;
-      if (sku && calKey(one.product) === sku) n += 1;
+      if (sku && calProducts(one).some((name) => calKey(name) === sku)) n += 1;
       return n;
     };
-    const list = calRows.slice().sort((a, b) => score(b) - score(a));
+    // SKU 칩 — 이 달 캘린더에 걸린 제품을 모은다 (이 줄의 SKU 가 맨 앞)
+    const chips = [];
+    calRows.forEach((one) => calProducts(one).forEach((name) => {
+      const key = calKey(name);
+      const have = chips.find((chip) => chip.key === key);
+      if (have) have.n += 1; else chips.push({ key: key, name: name, n: 1 });
+    }));
+    chips.sort((a, b) => (b.key === sku) - (a.key === sku) || b.n - a.n || a.name.localeCompare(b.name, 'ko'));
+    const noProduct = calRows.filter((one) => !calProducts(one).length).length;
+    if (minixSku && minixSku !== '__none' && !chips.some((chip) => chip.key === minixSku)) minixSku = '';
+    const shown = !minixSku ? calRows
+      : minixSku === '__none' ? calRows.filter((one) => !calProducts(one).length)
+        : calRows.filter((one) => calProducts(one).some((name) => calKey(name) === minixSku));
+    const list = shown.slice().sort((a, b) => score(b) - score(a));
+    const chipBar = (chips.length || noProduct) ? `<div class="mx-chips" role="group" aria-label="제품으로 거르기">
+        <button type="button" data-er="mxsku" data-sku="" class="${!minixSku ? 'is-on' : ''}">전체 ${calRows.length}</button>
+        ${chips.map((chip) => `<button type="button" data-er="mxsku" data-sku="${escape(chip.key)}"
+          class="${minixSku === chip.key ? 'is-on' : ''}">${escape(chip.name)} ${chip.n}</button>`).join('')}
+        ${noProduct ? `<button type="button" data-er="mxsku" data-sku="__none" class="${minixSku === '__none' ? 'is-on' : ''}">제품 비어 있음 ${noProduct}</button>` : ''}
+      </div>` : '';
     const own = (byChannel[slotOf(row)] || []).length;
     const body = minixBusy ? '<p class="tool-modal-hint">미닉스 행사 캘린더를 읽는 중…</p>'
       : calFail ? `<p class="tool-modal-error">캘린더를 못 읽었습니다 — ${escape(calFail)}</p>`
@@ -18003,6 +18029,7 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
           ${own ? `고르면 붙여 둔 파일 ${own}개를 그 행사로 바로 보냅니다.` : '고르면 다음에 붙이는 파일부터 그 행사로 보냅니다.'}
           골라 둔 짝은 월별 예산의 이 줄에 담겨 다음부터는 묻지 않습니다.</p>
         ${link ? `<p class="tool-modal-hint">지금 짝 — <b>${escape(link.event || link.id)}</b></p>` : ''}
+        ${minixBusy || calFail ? '' : chipBar}
         ${body}
         <div class="tool-modal-actions">
           ${link ? '<button type="button" data-er="mxresend" title="붙인 파일과 손으로 적은 매체를 이 행사로 다시 보냅니다">다시 보내기</button>' : ''}
@@ -18014,12 +18041,13 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
   };
 
   const openPicker = (rowId, again) => {
+    if (String(rowId) !== minixPick) minixSku = '';    // 다른 줄을 열면 거름을 푼다
     minixPick = String(rowId);
     if (again) calAt = '';
     minixBusy = calAt !== month;
     render();
     if (!minixBusy) return;
-    pullCalendar().then(() => { minixBusy = false; render(); });
+    pullCalendar(again).then(() => { minixBusy = false; render(); });
   };
 
   /* 짝을 풀거나 다른 행사로 바꿀 때 — 그 행사에 밀어넣은 파일의 숫자를 미닉스에서 뺀다.
@@ -18317,7 +18345,8 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
     if (what === 'reload') { opening = false; load(true); return; }
     if (what === 'mxopen') { event.stopPropagation(); openPicker(hit.dataset.row, false); return; }
     if (what === 'mxreload') { openPicker(minixPick, true); return; }
-    if (what === 'mxclose') { minixPick = ''; render(); return; }
+    if (what === 'mxclose') { minixPick = ''; minixSku = ''; render(); return; }
+    if (what === 'mxsku') { minixSku = hit.dataset.sku || ''; render(); return; }
     if (what === 'mxchoose') { chooseMinix(hit.dataset.id); return; }
     if (what === 'mxresend') {
       const rowId = minixPick;
