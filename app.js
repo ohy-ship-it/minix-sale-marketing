@@ -20128,6 +20128,24 @@ if (budgetPlanView) {
     saved = { at: budget.updatedAt || '', by: budget.updatedBy || '' };
   };
 
+  /* 달마다 링크가 따로 있다 — #budget/2026-11.
+     예전에는 주소가 #budget 하나라, 11월을 보며 링크를 보내도 받는 사람은 가장 늦게 짠 달(12월)이 떴다.
+     지금 보는 달을 늘 주소에 적어 두고, 링크로 들어오면 그 달을 지킨다 (가장 늦은 달로 옮겨 가지 않게). */
+  const BUDGET_LINK = '#budget/';
+  const budgetLinkRead = () => {
+    if (!location.hash.startsWith(BUDGET_LINK)) return false;
+    const want = decodeURIComponent(location.hash.slice(BUDGET_LINK.length)).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(want)) return false;
+    month = want;
+    opening = false;
+    return true;
+  };
+  const budgetLinkWrite = () => {
+    if (budgetPlanView.hidden || !/^\d{4}-\d{2}$/.test(month)) return;
+    const want = BUDGET_LINK + month;
+    if (location.hash !== want) history.replaceState(null, '', want);
+  };
+
   const load = () => {
     error = '';
     note = '';
@@ -20141,6 +20159,7 @@ if (budgetPlanView) {
       status = 'loading';
     }
     render();
+    budgetLinkWrite();
 
     const mine = month;
     askSheet({ action: 'budgetGet', month })
@@ -20703,8 +20722,13 @@ if (budgetPlanView) {
     save();
   });
 
-  // 메뉴에 들어올 때 한 번만 부른다
-  openViewOnce(budgetPlanView, load);
+  // 메뉴에 들어올 때 한 번만 부른다 — 주소에 달이 있으면(#budget/2026-11) 그 달로 연다
+  openViewOnce(budgetPlanView, () => { budgetLinkRead(); load(); });
+  window.addEventListener('hashchange', () => {
+    if (budgetPlanView.hidden) return;
+    const was = month;
+    if (budgetLinkRead() && month !== was) load();
+  });
 }
 
 // ── 프로모션 (세일즈팀 미닉스 워크스페이스 · 행사 캘린더 시트 미러) ────────────
