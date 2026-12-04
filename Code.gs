@@ -2928,7 +2928,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '11/27-8';
+var META_MAKE_BUILD = '12/4-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -3401,6 +3401,7 @@ function metaMake_(payload) {
     var trouble = '';
     var usedPixel = '';
     var tried = 0;   // 실제로 보내 본 수 (안 써 본 픽셀까지 적어 주면 헷갈린다)
+    var whyEach = [];   // 후보마다 메타가 돌려준 말 (마지막 것만 보면 원인을 못 가린다)
     for (var t = 0; t < tries.length && !group; t += 1) {
       params.promoted_object = tries[t];
       tried += 1;
@@ -3409,6 +3410,7 @@ function metaMake_(payload) {
         usedPixel = tries[t];
       } catch (error) {
         trouble = String((error && error.message) || error);
+        whyEach[tried - 1] = trouble;
         // 캠페인 예산을 못 읽었는데 메타가 예산이 겹친다고 하면 광고세트 예산을 빼고 같은 후보로 다시
         if (!campaignBudget && /캠페인 예산|campaign budget/i.test(trouble)) {
           campaignBudget = '캠페인 예산';
@@ -3430,8 +3432,11 @@ function metaMake_(payload) {
     }
     // 제품 세트를 붙여도 떼어도 안 됐다 — 자동세팅으로는 넣을 수 없는 캠페인이다
     if (!group && /제품 세트|product set/i.test(trouble)) {
-      throw new Error(metaCatalogStop_(campaignId) + ' [써 본 값 — '
-        + tries.slice(0, tried).map(pixelOf).join(' · ') + ']');
+      throw new Error(metaCatalogStop_(campaignId) + ' [서버 ' + META_MAKE_BUILD + ' · 메타가 돌려준 말 — '
+        + tries.slice(0, tried).map(function (text, n) {
+          return (n + 1) + ') ' + pixelOf(text) + ' → '
+            + String(whyEach[n] || '(말 없음)').replace(/^메타 API POST [^:]*: /, '').slice(0, 220);
+        }).join(' | ') + ']');
     }
     if (!group) {
       // 홍보 개체(픽셀)가 없어서 막혔으면 왜 못 찾았는지를 먼저 말한다
