@@ -20533,7 +20533,16 @@ if (budgetPlanView) {
       return;
     }
     if (what === 'drop') {
-      plan.rows = plan.rows.filter((row) => row.id !== hit.dataset.row);
+      /* 지우기 전에 무엇을 지우는지 보여 주고 묻는다 — 한 번 눌러 줄이 바로 사라져
+         어느 행사를 지웠는지도 모르게 되던 것 (12/7 카카오 행사 줄) */
+      const gone = plan.rows.find((row) => row.id === hit.dataset.row);
+      if (!gone) return;
+      const span = gone.since || gone.until ? `${gone.since || '?'} ~ ${gone.until || '?'}` : '(비어 있음)';
+      if (!window.confirm('이 프로모션 줄을 지울까요?\n\n'
+        + `카테고리: ${categoryOf(gone.sku) || CATEGORIES[0]}${gone.sku ? ` (${gone.sku})` : ''}\n`
+        + `행사명: ${gone.event || '(비어 있음)'}\n`
+        + `광고기간: ${span}`)) return;
+      plan.rows = plan.rows.filter((row) => row.id !== gone.id);
       render();
       save();
       return;
