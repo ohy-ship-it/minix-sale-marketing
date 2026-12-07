@@ -948,14 +948,29 @@ if (creativeBoard) {
     commit();
   };
 
+  /* 상세창 크기 — 사이드바(기본) · 전체화면. 고른 것은 이 브라우저에 기억해 다음 카드도 같은 크기로 연다. */
+  const PEEK_FULL_KEY = 'minix-creative-peek-full';
+  let peekFull = (() => { try { return window.localStorage.getItem(PEEK_FULL_KEY) === '1'; } catch (error) { return false; } })();
+  const togglePeekFull = () => {
+    peekFull = !peekFull;
+    try { window.localStorage.setItem(PEEK_FULL_KEY, peekFull ? '1' : '0'); } catch (error) { /* 못 담아도 이번에는 바뀐다 */ }
+    const panel = peek.querySelector('.peek-panel');
+    const keep = panel ? panel.scrollTop : 0;
+    renderPeek();
+    const again = peek.querySelector('.peek-panel');
+    if (again) { again.style.animation = 'none'; again.scrollTop = keep; }
+  };
+
   const renderPeek = () => {
     const row = rows.find((entry) => entry.id === openId);
     if (!row) return closePeek();
     peek.innerHTML = `
       <div class="peek-backdrop"></div>
-      <aside class="peek-panel" role="dialog" aria-label="요청 상세">
+      <aside class="peek-panel${peekFull ? ' is-full' : ''}" role="dialog" aria-label="요청 상세">
         <header class="peek-head">
           <button type="button" class="peek-close" aria-label="닫기"><i data-lucide="x"></i></button>
+          <button type="button" class="peek-full" title="${peekFull ? '오른쪽 사이드바로 줄입니다' : '전체화면으로 크게 봅니다'}">
+            <i data-lucide="${peekFull ? 'minimize-2' : 'maximize-2'}"></i>${peekFull ? '사이드바로' : '전체화면'}</button>
           <button type="button" class="peek-delete"><i data-lucide="trash-2"></i>삭제</button>
         </header>
         ${renderClash(row)}
@@ -1182,6 +1197,7 @@ if (creativeBoard) {
 
   peek.addEventListener('click', (event) => {
     if (event.target.closest('.peek-backdrop') || event.target.closest('.peek-close')) return closePeek();
+    if (event.target.closest('.peek-full')) return togglePeekFull();
     const row = rows.find((entry) => entry.id === openId);
     if (!row) return;
     const clashTake = event.target.closest('[data-clash-take]');

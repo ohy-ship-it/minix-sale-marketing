@@ -2328,3 +2328,8 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .bg-trash-card .tool-list-head{display:flex;align-items:baseline;gap:12px}
 .bg-trash td{vertical-align:middle}
 .bg-trash tr.is-back td{color:#a5a49f}
+/* 광고소재 기획 상세창 — 전체화면 (12/7) */
+.peek-head .peek-full{margin-right:auto}
+.peek-panel.is-full{left:0;width:100vw;box-shadow:none;padding:18px max(32px,calc((100vw - 1040px)/2)) 48px}
+.peek-panel.is-full .peek-title{font-size:30px}
+.peek-panel.is-full .peek-body{min-height:220px}
