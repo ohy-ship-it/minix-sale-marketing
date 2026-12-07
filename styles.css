@@ -2324,3 +2324,7 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .bg-mix-pick-list button:hover{background:#f4f8fd}
 .bg-mix-pick-list small{color:#888;font-size:11px}
 .bg-mix-pick-products{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+/* 월별 예산 휴지통 (12/7) */
+.bg-trash-card .tool-list-head{display:flex;align-items:baseline;gap:12px}
+.bg-trash td{vertical-align:middle}
+.bg-trash tr.is-back td{color:#a5a49f}

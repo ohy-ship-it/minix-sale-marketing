@@ -18724,6 +18724,86 @@ if (budgetPlanView) {
   let status = 'idle';
   let error = '';
   let note = '';                 // 저장 · 불러오기 알림 한 줄
+  /* 휴지통 — 저장 때 판에서 빠진 줄을 서버가 '월별예산_휴지통' 탭에 남긴다 (Code.gs budgetTrashLines_).
+     [휴지통] 을 누르면 이 달 것을 읽어 펼치고, [되살리기] 로 판에 다시 넣는다. */
+  let trash = { open: false, month: '', busy: false, items: [], error: '', url: '' };
+  const trashShown = () => trash.open && trash.month === month;
+  const trashLoad = () => {
+    trash = { ...trash, open: true, month, busy: true, error: '' };
+    render();
+    const want = month;
+    askSheet({ action: 'budgetTrash', month: want })
+      .then((body) => {
+        if (want !== month) return;
+        trash = { ...trash, busy: false, items: body.items || [], url: body.url || '' };
+        render();
+      })
+      .catch((reason) => {
+        trash = { ...trash, busy: false, items: [],
+          error: /모르는 요청/.test(reason.message)
+            ? `휴지통을 못 읽었습니다 — Apps Script 를 새 버전으로 다시 배포해 주세요 (${reason.message})`
+            : `휴지통을 못 읽었습니다 — ${reason.message}` };
+        render();
+      });
+  };
+  // 지금 판에 그 줄이 있나 (되살렸거나, 지운 뒤 다시 적은 것)
+  const trashBack = (item) => {
+    const id = item && item.row && item.row.id;
+    return !!id && (plan.rows.concat(plan.fixed || [])).some((one) => one.id === id);
+  };
+  const trashRestore = (index) => {
+    const item = trash.items[index];
+    if (!item || !item.row || !fresh || trashBack(item)) return;
+    const row = JSON.parse(JSON.stringify(item.row));
+    if (item.kind === '고정비') {
+      if (!Array.isArray(plan.fixed)) plan.fixed = [];
+      plan.fixed.push(row);
+    } else {
+      // SKU 판까지 빠졌으면 판부터 다시 만든다 (판이 없으면 줄이 안 보인다)
+      if (row.sku && !plan.skus.some((one) => one.name === row.sku)) {
+        plan.skus.push({ name: row.sku, category: categoryOf(row.sku), brand: false, budget: 0 });
+      }
+      plan.rows.push(row);
+    }
+    note = `되살렸습니다 — ${row.event || row.item || row.channel || '이름 없는 줄'}`;
+    render();
+    save(true);
+  };
+  const trashCard = () => {
+    if (!trashShown()) return '';
+    const when = (value) => {
+      const at = new Date(value);
+      if (Number.isNaN(at.getTime())) return escape(value);
+      const two = (n) => String(n).padStart(2, '0');
+      return `${two(at.getMonth() + 1)}/${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+    };
+    const body = trash.busy ? '<p class="perf-note">휴지통을 읽는 중…</p>'
+      : trash.error ? `<p class="perf-note bg-note-bad">${escape(trash.error)}</p>`
+        : !trash.items.length ? `<p class="perf-note">${escape(month)} 에서 지운 줄이 없습니다.
+          (휴지통은 12/7 부터 쌓입니다 — 그 전에 지운 것은 시트 버전 기록에서 찾아야 합니다)</p>`
+          : `<div class="tool-table-wrap"><table class="tool-table bg-table bg-trash">
+          <thead><tr><th>지운 시각</th><th>지운 사람</th><th>종류</th><th>카테고리</th><th>행사명 · 항목</th>
+            <th>광고기간</th><th></th></tr></thead>
+          <tbody>${trash.items.map((item, index) => {
+    const row = item.row || {};
+    const name = row.event || row.item || row.channel || '(비어 있음)';
+    const span = row.since || row.until ? `${row.since || '?'} ~ ${row.until || '?'}` : '—';
+    const cat = row.sku ? `${categoryOf(row.sku) || CATEGORIES[0]} · ${row.sku}` : (row.category || item.category || '—');
+    const back = trashBack(item);
+    return `<tr${back ? ' class="is-back"' : ''}>
+              <td>${when(item.when)}</td><td>${escape(item.who || '—')}</td><td>${escape(item.kind)}</td>
+              <td>${escape(cat)}</td><td>${escape(name)}</td><td>${escape(span)}</td>
+              <td>${back ? '<span class="perf-note">판에 있음</span>'
+    : `<button type="button" class="tool-copy-all" data-bg="trashBack" data-at="${index}"${fresh ? '' : ' disabled'}>
+                <i data-lucide="undo-2"></i>되살리기</button>`}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+    return `<div class="tool-card bg-trash-card">
+        <div class="tool-list-head"><h3>휴지통 · ${escape(month)}</h3>
+          ${trash.url ? `<a class="perf-note" href="${escape(trash.url)}" target="_blank" rel="noopener">시트에서 보기</a>` : ''}</div>
+        <p class="perf-note">이 달 판에서 빠진 줄이 최근 것부터 보입니다. [되살리기] 를 누르면 원래 값 그대로 판에 다시 들어가고 바로 저장됩니다.</p>
+        ${body}
+      </div>`;
+  };
   let sheetUrl = '';             // 앱이 담아 두는 적재 시트
   let tableUrl = '';             // 사람이 보는 월별 예산 문서 (탭 하나에 달을 쌓는다)
   let auto = null;               // 아침 자동 올리기 { on, hour, last }
@@ -20000,6 +20080,8 @@ if (budgetPlanView) {
               ${crossBusy || !fresh ? 'disabled' : ''}></label>
           <button type="button" class="tool-copy-all" data-bg="sheetOpen"><i data-lucide="external-link"></i>시트 열기</button>
           <button type="button" class="tool-copy-all" data-bg="reload"><i data-lucide="rotate-ccw"></i>다시 읽기</button>
+          <button type="button" class="tool-copy-all${trashShown() ? ' is-on' : ''}" data-bg="trash"
+            title="이 달에서 지운 줄을 보고 되살립니다"><i data-lucide="archive-restore"></i>휴지통</button>
           ${editing ? `<button type="button" class="tool-copy-all bg-drop-month" data-bg="dropMonth"
             title="이 달에 짜 둔 것을 통째로 지웁니다"><i data-lucide="trash-2"></i>이 달 지우기</button>` : ''}
           ${monthAdd()}
@@ -20008,6 +20090,7 @@ if (budgetPlanView) {
         ${fixedNote ? `<p class="perf-note bg-pull-note">${fixedNote}</p>` : ''}
         ${crossNote ? `<p class="perf-note bg-pull-note">${crossNote}</p>` : ''}
       </div>
+      ${trashCard()}
       ${heroCard()}
       ${summaryCard()}
       <div class="tool-list-head bg-title"><h3>카테고리별</h3></div>
@@ -20485,7 +20568,13 @@ if (budgetPlanView) {
       load();               // 시트에 없는 달이면 빈 판이 오고 고치기로 열린다
       return;
     }
-    if (what === 'reload') { load(); return; }
+    if (what === 'reload') { load(); if (trashShown()) trashLoad(); return; }
+    if (what === 'trash') {
+      if (trashShown()) { trash = { ...trash, open: false }; render(); return; }
+      trashLoad();
+      return;
+    }
+    if (what === 'trashBack') { trashRestore(Number(hit.dataset.at)); return; }
     if (what === 'dropMonth') { dropMonth(); return; }
     if (what === 'sheetPull') {
       // 옛 판으로 올리면 남이 적은 것을 덮는다 — 시트에서 온 값일 때만 보낸다

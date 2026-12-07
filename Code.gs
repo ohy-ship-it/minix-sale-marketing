@@ -2494,6 +2494,7 @@ function handleAction_(payload) {
     if (payload.action === 'eventFilesPut') return eventFilesPut_(payload);
     if (payload.action === 'budgetPut') return budgetPut_(payload);
     if (payload.action === 'budgetDrop') return budgetDrop_(payload);
+    if (payload.action === 'budgetTrash') return budgetTrashGet_(payload);
     if (payload.action === 'promoCalendar') return promoCalendar_(payload);
     if (payload.action === 'kolGet') return kolGet_();
     if (payload.action === 'kolPut') return kolPut_(payload);
@@ -2928,7 +2929,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/4-1';
+var META_MAKE_BUILD = '12/7-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -10076,6 +10077,92 @@ function budgetKeepRowFields_(plan, before) {
   });
 }
 
+/* ── 월별 예산 휴지통 (12/7) ──────────────────────────────────────────
+   프로모션 줄 [×] 를 잘못 눌러 '카카오 행사' 줄이 사라졌는데, 판을 통째로 덮어 쓰는 저장이라
+   무엇이 있었는지 남은 곳이 시트 버전 기록뿐이었다.
+
+   그래서 **저장할 때 시트에 있던 판과 견주어, 빠진 줄을 전부 여기에 한 줄씩 남긴다.**
+   [×] 로 지운 것만이 아니라 SKU 빼기 · 옛 탭에서 덮어 쓴 것 · 이 달 지우기까지 —
+   어느 길로 빠지든 남는다. 화면의 [휴지통] 이 이 탭을 읽어 [되살리기] 로 다시 넣는다.
+   휴지통에 못 적으면 저장도 안 한다 (지운 흔적 없이 사라지는 일이 없게). */
+var BUDGET_TRASH_NAME = '월별예산_휴지통';
+var BUDGET_TRASH_HEADERS = ['지운 시각', '지운 사람', '월', '종류', '줄 ID', '카테고리', '상세 SKU',
+  '행사명 · 항목', '광고기간', '내용(JSON)'];
+var BUDGET_TRASH_SHOW = 200;     // 화면에 보여 줄 최근 줄 수 (그 달 것만)
+
+// 시트에 있던 판(before)에는 있는데 새 판(after)에는 없는 줄 → 휴지통 줄
+function budgetTrashLines_(month, who, before, after, now) {
+  if (!before) return [];
+  var catOf = {};
+  (before.skus || []).forEach(function (one) { catOf[String(one.name || '')] = String(one.category || ''); });
+  var left = {};
+  ((after && after.rows) || []).concat((after && after.fixed) || []).forEach(function (row) {
+    if (row && row.id) left[String(row.id)] = true;
+  });
+  var out = [];
+  var push = function (kind, row, name, span) {
+    var body = JSON.stringify(row);
+    out.push([now, who, month, kind, String(row.id || ''),
+      catOf[String(row.sku || '')] || String(row.category || ''), String(row.sku || ''),
+      name, span, body.length > 49000 ? body.slice(0, 49000) : body]);
+  };
+  (before.rows || []).forEach(function (row) {
+    if (!row || !row.id || left[String(row.id)]) return;
+    var span = row.since || row.until ? String(row.since || '?') + ' ~ ' + String(row.until || '?') : '';
+    push('프로모션', row, String(row.event || row.channel || ''), span);
+  });
+  (before.fixed || []).forEach(function (row) {
+    if (!row || !row.id || left[String(row.id)]) return;
+    push('고정비', row, String(row.item || ''), '');
+  });
+  return out;
+}
+
+function budgetTrashSheet_(book) {
+  book = book || SpreadsheetApp.openById(SHEET_ID);
+  var sheet = book.getSheetByName(BUDGET_TRASH_NAME);
+  if (!sheet) {
+    sheet = book.insertSheet(BUDGET_TRASH_NAME, book.getNumSheets());
+    sheet.getRange(1, 1, 1, BUDGET_TRASH_HEADERS.length).setValues([BUDGET_TRASH_HEADERS]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    sheet.getRange('C:C').setNumberFormat('@');   // 월 칸이 날짜로 바뀌지 않게
+    sheet.setColumnWidth(8, 240);
+    sheet.setColumnWidth(10, 520);
+  }
+  return sheet;
+}
+
+function budgetTrashWrite_(lines) {
+  if (!lines.length) return;
+  var sheet = budgetTrashSheet_();
+  sheet.getRange(sheet.getLastRow() + 1, 1, lines.length, BUDGET_TRASH_HEADERS.length).setValues(lines);
+}
+
+// 그 달 휴지통 — 최근 것부터
+function budgetTrashGet_(payload) {
+  var month = monthBudgetKey_((payload && payload.month) || '');
+  if (!month) throw new Error('달이 비어 있습니다.');
+  var sheet = budgetTrashSheet_();
+  var last = sheet.getLastRow();
+  var items = [];
+  if (last > 1) {
+    sheet.getRange(2, 1, last - 1, BUDGET_TRASH_HEADERS.length).getValues().forEach(function (line, i) {
+      if (monthBudgetKey_(line[2]) !== month) return;
+      var row = monthBudgetParse_(line[9], null);
+      if (!row) return;
+      items.push({
+        at: i + 2,
+        when: line[0] instanceof Date ? line[0].toISOString() : String(line[0] || ''),
+        who: String(line[1] || ''), kind: String(line[3] || ''), id: String(line[4] || ''),
+        category: String(line[5] || ''), row: row
+      });
+    });
+  }
+  items.reverse();
+  return { ok: true, month: month, items: items.slice(0, BUDGET_TRASH_SHOW),
+    url: 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/edit#gid=' + sheet.getSheetId() };
+}
+
 // 한 달의 줄만 고친다. 다른 달은 건드리지 않는다 (달마다 짜는 사람이 다르다).
 // spend 를 안 보내면 이미 담아 둔 사용액을 그대로 살려 둔다 — 예산을 고칠 때마다
 // 몇 분 걸려 받아 둔 사용액이 지워지면 안 된다.
@@ -10108,6 +10195,9 @@ function budgetPut_(payload) {
     var total = payload && payload.total !== undefined && payload.total !== null
       ? Number(payload.total) || 0 : (kept ? kept.total : 0);
     var spend = payload && payload.spend !== undefined ? payload.spend : (kept ? kept.spend : null);
+
+    // 빠지는 줄은 휴지통에 먼저 적는다 — 거기서 실패하면 저장하지 않는다
+    budgetTrashWrite_(budgetTrashLines_(month, who, kept && kept.plan, plan, new Date()));
 
     if (!at) at = sheet.getLastRow() + 1;
     var line = [month, total, JSON.stringify(plan), spend ? JSON.stringify(spend) : '', who, new Date()];
@@ -10660,6 +10750,16 @@ function budgetDrop_(payload) {
     var last = sheet.getLastRow();
     if (last < 2) return { ok: true, month: month, removed: 0 };
     var have = sheet.getRange(2, 1, last - 1, 1).getValues();
+    // 지우기 전에 그 달 줄을 모두 휴지통에 남긴다 (같은 달을 다시 열면 [휴지통] 에서 되살린다)
+    var now = new Date();
+    var who = String((payload && payload.by) || '');
+    var trash = [];
+    for (var j = 0; j < have.length; j++) {
+      if (monthBudgetKey_(have[j][0]) !== month) continue;
+      var old = monthBudgetRow_(sheet.getRange(j + 2, 1, 1, MONTH_BUDGET_HEADERS.length).getValues()[0]);
+      trash = trash.concat(budgetTrashLines_(month, who, old.plan, null, now));
+    }
+    budgetTrashWrite_(trash);
     var gone = 0;
     for (var i = have.length - 1; i >= 0; i--) {      // 아래에서부터 (줄 번호가 밀리지 않게)
       if (monthBudgetKey_(have[i][0]) === month) { sheet.deleteRow(i + 2); gone++; }
