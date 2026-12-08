@@ -17782,6 +17782,12 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
   let minixPick = '';      // 고르개를 연 줄 번호
   let minixBusy = false;   // 캘린더를 읽는 중
   let minixSku = '';       // 고르개에서 SKU(행사제품)로 거른 것 — '' 이면 전체
+  let minixMonth = '';     // 고르개가 보는 캘린더 달 — '' 이면 이 화면의 달
+  // 'YYYY-MM' 에서 달을 더하고 뺀다
+  const shiftMonth = (ym, by) => {
+    const at = new Date(Number(String(ym).slice(0, 4)), Number(String(ym).slice(5, 7)) - 1 + by, 1);
+    return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}`;
+  };
 
   // 이름을 견주기 전에 띄어쓰기 · 괄호 · 가운뎃점 따위를 턴다.
   // '더 플렌더(MAX)' 와 '더 플렌더 MAX' 가 같은 제품인데 다르다고 나오면 짝이 안 맞는다.
@@ -17793,11 +17799,14 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
   const calProducts = (one) => String(one.product || '').split(/[,\/·、\n]+/)
     .map((name) => name.trim()).filter(Boolean);
 
-  const pullCalendar = (refresh) => {
-    if (calAt === month) return Promise.resolve(calRows);
+  /* want — 읽을 캘린더 달. 비우면 이 화면의 달이다.
+     고르개에서는 다른 달도 읽는다 (11월 행사를 12월 줄에 잇는 일이 있다 — 행사가 달을 넘겨 돈다). */
+  const pullCalendar = (refresh, want) => {
+    const ym = want || month;
+    if (calAt === ym) return Promise.resolve(calRows);
     // 다시 읽기는 Apps Script 의 5분 캐시를 건너뛴다 (방금 미닉스에 등록한 행사가 안 보이던 까닭)
-    return askSheet(refresh ? { action: 'promoCalendar', month: month, refresh: true }
-      : { action: 'promoCalendar', month: month })
+    return askSheet(refresh ? { action: 'promoCalendar', month: ym, refresh: true }
+      : { action: 'promoCalendar', month: ym })
       .then((body) => {
         const cols = body.columns || [];
         const at = (name) => cols.indexOf(name);
@@ -17815,7 +17824,7 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
           end: iEnd >= 0 ? String(line[iEnd] || '').trim() : '',
           id: String(line[iId] || '').trim(),
         })).filter((one) => one.id);
-        calAt = month;
+        calAt = ym;
         calFail = '';
         return calRows;
       })
@@ -18030,7 +18039,7 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
     const own = (byChannel[slotOf(row)] || []).length;
     const body = minixBusy ? '<p class="tool-modal-hint">미닉스 행사 캘린더를 읽는 중…</p>'
       : calFail ? `<p class="tool-modal-error">캘린더를 못 읽었습니다 — ${escape(calFail)}</p>`
-        : !list.length ? `<p class="tool-modal-hint">${escape(monthName(month))} 캘린더에 행사가 없습니다.
+        : !list.length ? `<p class="tool-modal-hint">${escape(monthName(minixMonth || month))} 캘린더에 행사가 없습니다.
           미닉스에 먼저 등록한 뒤 <b>다시 읽기</b> 를 눌러 주세요.</p>`
           : `<ul class="mx-list">${list.map((one) => `<li><button type="button" data-er="mxchoose" data-id="${escape(one.id)}"
               class="${link && link.id === one.id ? 'is-on' : ''}${score(one) >= 4 ? ' is-near' : ''}">
@@ -18045,6 +18054,13 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
           ${own ? `고르면 붙여 둔 파일 ${own}개를 그 행사로 바로 보냅니다.` : '고르면 다음에 붙이는 파일부터 그 행사로 보냅니다.'}
           골라 둔 짝은 월별 예산의 이 줄에 담겨 다음부터는 묻지 않습니다.</p>
         ${link ? `<p class="tool-modal-hint">지금 짝 — <b>${escape(link.event || link.id)}</b></p>` : ''}
+        <div class="mx-chips" role="group" aria-label="캘린더 달">
+          ${[-1, 0, 1].map((by) => {
+    const ym = shiftMonth(month, by);
+    return `<button type="button" data-er="mxmonth" data-ym="${ym}"
+            class="${(minixMonth || month) === ym ? 'is-on' : ''}">${escape(monthName(ym))}${by ? '' : ' (이 달)'}</button>`;
+  }).join('')}
+        </div>
         ${minixBusy || calFail ? '' : chipBar}
         ${body}
         <div class="tool-modal-actions">
@@ -18057,13 +18073,14 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
   };
 
   const openPicker = (rowId, again) => {
-    if (String(rowId) !== minixPick) minixSku = '';    // 다른 줄을 열면 거름을 푼다
+    if (String(rowId) !== minixPick) { minixSku = ''; minixMonth = ''; }   // 다른 줄을 열면 거름 · 달을 푼다
     minixPick = String(rowId);
     if (again) calAt = '';
-    minixBusy = calAt !== month;
+    const want = minixMonth || month;
+    minixBusy = calAt !== want;
     render();
     if (!minixBusy) return;
-    pullCalendar(again).then(() => { minixBusy = false; render(); });
+    pullCalendar(again, want).then(() => { minixBusy = false; render(); });
   };
 
   /* 짝을 풀거나 다른 행사로 바꿀 때 — 그 행사에 밀어넣은 파일의 숫자를 미닉스에서 뺀다.
@@ -18363,6 +18380,12 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
     if (what === 'mxreload') { openPicker(minixPick, true); return; }
     if (what === 'mxclose') { minixPick = ''; minixSku = ''; render(); return; }
     if (what === 'mxsku') { minixSku = hit.dataset.sku || ''; render(); return; }
+    if (what === 'mxmonth') {
+      minixMonth = hit.dataset.ym === month ? '' : String(hit.dataset.ym || '');
+      minixSku = '';
+      openPicker(minixPick, false);
+      return;
+    }
     if (what === 'mxchoose') { chooseMinix(hit.dataset.id); return; }
     if (what === 'mxresend') {
       const rowId = minixPick;
