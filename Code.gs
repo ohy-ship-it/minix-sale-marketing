@@ -2948,7 +2948,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/8-1';
+var META_MAKE_BUILD = '12/8-2';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -4008,10 +4008,15 @@ function checkMetaToken() {
     // 담아 둔 목록 말고 지금 토큰으로 진짜 물어본다
     CacheService.getScriptCache().remove('metaAccounts');
     var accounts = metaAccounts_();
-    message = '연결됐습니다. 광고 계정 ' + accounts.length + '개\n\n'
+    // 서버 판을 맨 위에 적는다 — 새 판이 배포됐는지 이 창만 보고 알 수 있게
+    var raw = PropertiesService.getScriptProperties().getProperty('META_AD_ACCOUNTS');
+    message = '연결됐습니다. 광고 계정 ' + accounts.length + '개 (서버 판 ' + META_MAKE_BUILD + ')\n\n'
       + accounts.map(function (account) {
-        return '· ' + account.name + ' (' + account.accountId + ')' + (account.disabled ? ' · 중지됨' : '');
-      }).join('\n');
+        return '· ' + account.name + ' (' + account.accountId + ')'
+          + (account.blocked ? ' · 못 읽음: ' + String(account.blocked).slice(0, 120)
+            : (account.disabled ? ' · 중지됨' : ''));
+      }).join('\n')
+      + (raw ? '\n\n※ 스크립트 속성 META_AD_ACCOUNTS 목록을 씁니다: ' + raw : '');
   } catch (error) {
     // 토큰 모양을 함께 알려 준다. 잘렸는지 · 엉뚱한 값이 들어갔는지 바로 보인다.
     message = '연결하지 못했습니다.\n\n' + (error && error.message ? error.message : error)
