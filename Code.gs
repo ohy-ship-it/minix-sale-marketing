@@ -2748,7 +2748,18 @@ function metaAccounts_() {
     list = null;   // 페이지 토큰 등 목록을 못 주는 토큰
   }
 
-  if (!list || !list.length) list = listedAccounts_();
+  if (!list || !list.length) {
+    list = listedAccounts_();
+  } else {
+    /* /me/adaccounts 는 **토큰에 직접 붙은 계정만** 준다. 시스템 사용자 토큰이면
+       비즈니스에서 그 사용자에게 할당한 계정뿐이라, 할당이 빠진 계정(29CM 이 그랬다)은
+       목록에 아예 안 나와 매체별 성과에서 고를 수조차 없었다.
+       그래서 정해 둔 계정 중 빠진 것은 하나씩 직접 물어 덧붙인다. 읽히면 그대로 쓰고,
+       못 읽으면 '토큰 권한 없음' 으로 붙여 까닭을 보여 준다 (조용히 사라지지 않게). */
+    var have = {};
+    list.forEach(function (one) { have[String(one.id)] = true; });
+    list = list.concat(listedAccounts_(have, true));
+  }
   cache.put('metaAccounts', JSON.stringify(list), ACCOUNT_CACHE_SECONDS);
   return list;
 }
@@ -2758,7 +2769,9 @@ function metaAccounts_() {
 // ids= 로 묶어 한 번에 물어보는 방법을 먼저 썼다가 되돌렸다 — 볼 수 없는 계정이 하나라도
 // 섞이면 묶음이 통째로 빈 답을 주고, 그래서 계정 목록이 0개가 됐다.
 // fetchAll 은 계정마다 따로 답을 주므로 하나가 막혀도 나머지는 그대로 온다.
-function listedAccounts_() {
+// skip = 이미 목록에 있는 계정 (건너뛴다) · extra = 덧붙이는 길 — 하나도 못 읽어도 던지지 않고,
+// 못 읽은 계정은 '토큰 권한 없음'(disabled) 으로 돌려준다 (다른 화면의 계정 순회에서는 빠진다)
+function listedAccounts_(skip, extra) {
   var raw = PropertiesService.getScriptProperties().getProperty('META_AD_ACCOUNTS');
   var ids = raw ? String(raw).split(',') : DEFAULT_AD_ACCOUNTS.map(function (row) { return row[1]; });
   var names = {};
@@ -2769,6 +2782,7 @@ function listedAccounts_() {
     var id = String(value).trim();
     if (!id) return;
     if (id.indexOf('act_') !== 0) id = 'act_' + id;
+    if (skip && skip[id]) return;
     if (wanted.indexOf(id) < 0) wanted.push(id);
   });
   if (!wanted.length) return [];
@@ -2799,7 +2813,12 @@ function listedAccounts_() {
     try { body = JSON.parse(response.getContentText() || '{}'); } catch (ignore) { body = {}; }
     if (response.getResponseCode() >= 400 || body.error) {
       // 볼 수 없는 계정. 무엇이 막혔는지는 하나만 적어 둔다 (전부 막혔을 때 알려 주려고)
-      if (!trouble) trouble = (body.error && (body.error.message || body.error.type)) || ('HTTP ' + response.getResponseCode());
+      var why = (body.error && (body.error.message || body.error.type)) || ('HTTP ' + response.getResponseCode());
+      if (!trouble) trouble = why;
+      if (extra) {
+        out.push({ id: id, accountId: id.replace('act_', ''),
+          name: (names[id] || id) + ' (토큰 권한 없음)', currency: 'KRW', disabled: true, blocked: why });
+      }
       return;
     }
     out.push({
@@ -2812,7 +2831,7 @@ function listedAccounts_() {
   });
 
   // 하나도 못 읽었으면 토큰 · 권한 문제다. 이유를 그대로 올려 보낸다.
-  if (!out.length) throw new Error('메타 광고 계정을 하나도 읽지 못했습니다' + (trouble ? ' — ' + trouble : ''));
+  if (!out.length && !extra) throw new Error('메타 광고 계정을 하나도 읽지 못했습니다' + (trouble ? ' — ' + trouble : ''));
   return out;
 }
 
@@ -2929,7 +2948,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/7-1';
+var META_MAKE_BUILD = '12/8-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
