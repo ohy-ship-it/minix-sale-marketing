@@ -4859,7 +4859,8 @@ if (weeklyWrite) {
       const mine = partOf(key);
       askSheet({ action: 'weeklyPut', week: week, part: key, name: nameOf(key),
         text: mine.text, status: mine.status, by: '' })
-        .then(() => { note = `저장됨 ${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}`; })
+        // 작성완료로 바뀐 저장이면 서버가 슬랙 알림 결과(notice)를 함께 준다
+        .then((body) => { note = `저장됨 ${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}${body && body.notice ? ` · ${body.notice}` : ''}`; })
         .catch((reason) => { note = `시트에 저장 못 함 — ${reason.message} (이 브라우저에는 남아 있습니다)`; })
         .then(tell);
     }, 700);
@@ -11959,18 +11960,43 @@ if (mediaPerformance) {
     if (state.source !== 'naverSa' || !report) return '';
     const summary = report.cost || {};
     const sheet = report.costUrl || costUrl;
+    /* 월별 예산 고정비의 브랜드검색 줄 — 그 달은 이것이 원본이다 (서버가 이름으로 광고그룹에 붙여 준다).
+       어느 줄이 어디로 갔는지 · 못 붙인 줄을 보여 준다 (못 붙이면 항목 이름을 고치면 된다). */
+    const budget = Object.assign({ months: [], lines: [], missed: [], total: 0 }, summary.budget || {});
+    const monthText = (key) => `${Number(String(key).slice(5, 7))}월`;
+    const budgetLine = (one, bad) => `<tr${bad ? ' class="is-bad"' : ''}>
+        <td>${escapeHtml(monthText(one.month))}</td><td>${escapeHtml(one.sku || '공통')}</td>
+        <td>${escapeHtml(one.item)}</td>
+        <td class="perf-num">${money(one.amount)}<small>${one.from === 'plan' ? ' 사용예정' : ''}</small></td>
+        <td class="perf-num">${money(one.applied)}</td>
+        <td>${bad ? '<b>못 붙임</b> — 항목 이름에 제품(플렌더 · 시프트 · 건조기) · pc/mo · 필터를 맞춰 주세요'
+          : escapeHtml(one.targets.join(' · '))}</td></tr>`;
+    const budgetBlock = budget.error
+      ? `<p class="perf-warn">월별 예산을 못 읽었습니다 — ${escapeHtml(budget.error)}</p>`
+      : (budget.lines.length || budget.missed.length ? `<p class="perf-note"><b>월별 예산에서 가져옴</b> ·
+        ${money(Math.round(budget.total || 0))} (고정비의 브랜드검색 · 공급가 · 조회 기간에 걸친 날수만큼)
+        ${budget.missed.length ? ` · <b>못 붙인 줄 ${count(budget.missed.length)}개</b>` : ''}</p>
+      <div class="tool-table-wrap"><table class="tool-table perf-cost">
+        <thead><tr><th>월</th><th>SKU</th><th>항목</th><th>월 금액</th><th>이 기간</th><th>붙인 광고그룹</th></tr></thead>
+        <tbody>${budget.lines.map((one) => budgetLine(one, false)).join('')}${budget.missed.map((one) => budgetLine(one, true)).join('')}</tbody>
+      </table></div>` : '');
     const head = `<div class="tool-list-head">
-      <h3>브랜드검색 광고비 <small>정액(CPT) 이라 매체가 주지 않습니다 · 부가세 포함으로 적습니다</small></h3>
+      <h3>브랜드검색 광고비 <small>정액(CPT) 이라 매체가 주지 않습니다 · 월별 예산 고정비에서 가져오고, 거기 없는 달만 아래에 부가세 포함으로 적습니다</small></h3>
       <div class="tool-list-actions">
         ${sheet ? `<a class="tool-copy" href="${escapeHtml(sheet)}" target="_blank" rel="noopener">시트에서 보기</a>` : ''}
         <button type="button" class="tool-copy" data-cost="open">${costOpen ? '접기' : '적기'}</button>
       </div>
     </div>
     <p class="perf-note">${summary.used
-    ? `이 기간에 <b>${money(Math.round(summary.total || 0))}</b> 를 넣었습니다 · 적어 둔 ${count(summary.rows || 0)}줄 중 ${count(summary.used)}줄`
-    : (summary.rows
-      ? `적어 둔 ${count(summary.rows)}줄이 있지만 <b>이 기간과 겹치지 않습니다</b>.`
-      : '아직 적어 둔 것이 없습니다. <b>적기</b> 를 눌러 대상 · 기간 · 금액을 넣어 주세요.')}</p>`;
+    ? `「브랜드검색비용」 탭에서 ${count(summary.used)}줄을 넣었습니다 (적어 둔 ${count(summary.rows || 0)}줄 중)`
+      + (budget.months.length ? ` · 월별 예산이 있는 달(${budget.months.map(monthText).join(' · ')})은 탭을 안 봅니다` : '')
+    : (budget.months.length
+      ? `월별 예산이 있는 달(${budget.months.map(monthText).join(' · ')})은 「브랜드검색비용」 탭을 안 봅니다.`
+      : (summary.rows
+        ? `적어 둔 ${count(summary.rows)}줄이 있지만 <b>이 기간과 겹치지 않습니다</b>.`
+        : '아직 적어 둔 것이 없습니다. <b>적기</b> 를 눌러 대상 · 기간 · 금액을 넣어 주세요.'))}
+      ${summary.total ? ` · 이 기간 합계 <b>${money(Math.round(summary.total))}</b>` : ''}</p>
+    ${budgetBlock}`;
 
     if (!costOpen) return `<div class="tool-card">${head}</div>`;
     if (costRows === null) {

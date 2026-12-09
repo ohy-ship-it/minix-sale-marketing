@@ -3001,7 +3001,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/8-2';
+var META_MAKE_BUILD = '12/9-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -8675,22 +8675,174 @@ function saSpread_(rows, money) {
   });
 }
 
+/* ── 월별 예산에서 브랜드검색 광고비 가져오기 ──────────────────────────
+   월별 예산 고정비에 '브랜드검색' 이 든 항목(브랜드검색-mo · 필터_브랜드검색-pc · 시프트 브랜드검색-mo …)
+   이 있는 달은 **그 금액을 쓴다** — 같은 돈을 두 곳에 적지 않게. 그 달에는 「브랜드검색비용」 탭을 안 본다.
+   월별 예산에 그런 줄이 없는 달(예전 달)만 탭에 적어 둔 금액을 쓴다 (두 번 세지 않는다).
+
+   금액은 실사용비, 비어 있으면 사용예정. 월별 예산은 이미 **공급가**라 ÷1.1 을 안 한다.
+   한 달 금액을 조회 기간과 겹친 날수만큼 나눈다 (12/1~12/10 을 보면 12월 금액의 10/31).
+
+   어느 광고그룹 몫인지는 이름으로 맞춘다 — 세 가지가 다 맞는 광고그룹에 클릭 비중으로 나눈다.
+     제품    줄의 상세 SKU(없으면 카테고리 · 항목 이름) ↔ 광고그룹 · 캠페인 이름 (플렌더 · 시프트 · 건조기)
+     기기    항목에 pc · mo ↔ 광고그룹 이름의 [PC] · [MO] (항목에 없으면 둘 다)
+     필터    항목에 필터 · 소비재 ↔ 광고그룹 이름에 필터 (없으면 필터 아닌 광고그룹만)
+   못 붙인 줄은 화면에 따로 적어 사람이 항목 이름을 고칠 수 있게 한다. */
+var SA_BUDGET_PRODUCTS = [
+  ['blender', /플렌더|blender/i],
+  ['shift', /시프트|shift/i],
+  ['dryer', /건조기|에어드라이|airdry/i]
+];
+
+function saBudgetProduct_(text) {
+  var found = '';
+  SA_BUDGET_PRODUCTS.forEach(function (pair) {
+    if (!found && pair[1].test(String(text || ''))) found = pair[0];
+  });
+  return found;
+}
+
+function saBudgetDevice_(text) {
+  var t = String(text || '');
+  if (/(^|[^a-z])pc([^a-z]|$)/i.test(t)) return 'pc';
+  if (/(^|[^a-z])mo([^a-z]|$)|모바일/i.test(t)) return 'mo';
+  return '';
+}
+
+function saBudgetSub_(text) {
+  return /필터|소비재|filter/i.test(String(text || '')) ? 'filter' : '';
+}
+
+// 'YYYY-MM' 의 첫날 · 끝날
+function saMonthEdge_(month) {
+  var y = Number(month.slice(0, 4));
+  var m = Number(month.slice(5, 7));
+  var last = new Date(y, m, 0).getDate();
+  return { since: month + '-01', until: month + '-' + ('0' + last).slice(-2), days: last };
+}
+
+// 기간에 걸친 달 ('2026-11' …)
+function saMonthsBetween_(since, until) {
+  var out = [];
+  if (!since || !until || until < since) return out;
+  var y = Number(since.slice(0, 4));
+  var m = Number(since.slice(5, 7));
+  var endKey = until.slice(0, 7);
+  for (var guard = 0; guard < 60; guard++) {
+    var key = y + '-' + ('0' + m).slice(-2);
+    out.push(key);
+    if (key >= endKey) break;
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+  }
+  return out;
+}
+
+// 그 달들의 월별 예산 고정비 중 브랜드검색 줄 (시트를 한 번만 읽는다)
+function saBudgetLines_(months) {
+  var want = {};
+  months.forEach(function (one) { want[one] = true; });
+  var sheet = monthBudgetSheet_();
+  var last = sheet.getLastRow();
+  var out = [];
+  if (last < 2) return out;
+  var seen = {};
+  sheet.getRange(2, 1, last - 1, MONTH_BUDGET_HEADERS.length).getValues().forEach(function (line) {
+    var month = monthBudgetKey_(line[0]);
+    if (!want[month] || seen[month]) return;
+    seen[month] = true;
+    var plan = monthBudgetParse_(line[2], {}) || {};
+    ((plan && plan.fixed) || []).forEach(function (one) {
+      var item = String(one.item || '');
+      if (item.indexOf('브랜드검색') < 0) return;
+      var used = Number(one.used) || 0;
+      var money = used > 0 ? used : (Number(one.plan) || 0);
+      if (!money) return;
+      out.push({
+        month: month,
+        item: item,
+        category: String(one.category || ''),
+        sku: String(one.sku || ''),
+        amount: money,
+        from: used > 0 ? 'used' : 'plan'
+      });
+    });
+  });
+  return out;
+}
+
+// 브랜드검색 광고그룹인가 (같은 계정의 파워링크 · 앳홈 홈페이지 같은 것은 빼고)
+function saIsBrandGroup_(row) {
+  return /naverbs|브랜드검색/i.test(String(row.name || '') + ' ' + String(row.campaignName || ''));
+}
+
+// 날수 — 기간 중 덮인 달(covered)에 든 날은 빼고 센다
+function saFreeDays_(since, until, covered) {
+  var total = 0;
+  saMonthsBetween_(since, until).forEach(function (month) {
+    if (covered[month]) return;
+    var edge = saMonthEdge_(month);
+    total += saOverlapDays_(since, until, edge.since, edge.until);
+  });
+  return total;
+}
+
 /* 적어 둔 광고비를 줄에 붙인다.
    광고그룹에 붙인 금액은 그 안의 소재에 클릭 비중으로 한 번 더 나눈다.
    adKey 는 소재 줄에서 '어느 광고그룹 것인지' 가 적힌 칸 이름이다
    (매체별 성과는 campaignId, 소재별 결과는 adsetId 에 광고그룹 번호를 담는다). */
 function saApplyCost_(groupRows, adRows, adKey, since, until) {
-  var out = { rows: 0, used: 0, total: 0 };
-  // 시트를 못 읽어도 성과는 그대로 보여 준다 (광고비는 거들기지 본체가 아니다)
+  var out = { rows: 0, used: 0, total: 0,
+    budget: { months: [], total: 0, lines: [], missed: [] } };
+
+  // ① 월별 예산 — 그 달에 브랜드검색 고정비가 있으면 그것이 원본이다
+  var covered = {};
+  try {
+    var months = saMonthsBetween_(since, until);
+    var lines = saBudgetLines_(months);
+    var brandRows = groupRows.filter(saIsBrandGroup_);
+    lines.forEach(function (line) {
+      covered[line.month] = true;
+      var edge = saMonthEdge_(line.month);
+      var share = saOverlapDays_(edge.since, edge.until, since, until);
+      var money = line.amount * (share / edge.days);
+      var product = saBudgetProduct_(line.sku) || saBudgetProduct_(line.item)
+        || saBudgetProduct_(line.category);
+      var device = saBudgetDevice_(line.item);
+      var sub = saBudgetSub_(line.item);
+      var targets = brandRows.filter(function (row) {
+        var text = String(row.name || '') + ' ' + String(row.campaignName || '');
+        if (!product || saBudgetProduct_(text) !== product) return false;
+        if (device && saBudgetDevice_(row.name) !== device) return false;
+        return saBudgetSub_(row.name) === sub;
+      });
+      var record = { month: line.month, item: line.item, sku: line.sku || line.category,
+        amount: line.amount, from: line.from, applied: Math.round(money),
+        targets: targets.map(function (row) { return row.name; }) };
+      if (!share) return;
+      if (!targets.length) {
+        out.budget.missed.push(record);
+        return;
+      }
+      saSpread_(targets, money);
+      out.budget.lines.push(record);
+      out.budget.total += money;
+      out.total += money;
+    });
+    out.budget.months = Object.keys(covered).sort();
+  } catch (error) {
+    out.budget.error = String(error && error.message ? error.message : error);
+  }
+
+  // ② 「브랜드검색비용」 탭 — 월별 예산이 덮지 않은 달만
   var costs = [];
   try {
     costs = saCostRows_();
   } catch (error) {
     out.error = String(error && error.message ? error.message : error);
-    return out;
+    costs = [];
   }
   out.rows = costs.length;
-  if (!costs.length) return out;
 
   var byKey = {};
   var add = function (key, one) {
@@ -8710,7 +8862,9 @@ function saApplyCost_(groupRows, adRows, adKey, since, until) {
     // 종료일을 안 적었으면 '아직 도는 중' 으로 보고 조회 끝날까지로 친다
     var end = row.until || until;
     var span = saDayCount_(row.since, end);
-    var share = saOverlapDays_(row.since, end, since, until);
+    var from = row.since > since ? row.since : since;
+    var to = end < until ? end : until;
+    var share = from > to ? 0 : saFreeDays_(from, to, covered);
     if (!span || !share) return;
     var targets = byKey[saCostKey_(row.target)];
     if (!targets || !targets.length) return;
@@ -8793,7 +8947,11 @@ function naverSaReport_(payload) {
     hasConv: got.fields.indexOf('ccnt') >= 0,
     cost: money,
     // 광고비가 어디서 온 값인지 화면이 알 수 있게 함께 보낸다
-    notice: money.used
+    notice: money.budget && money.budget.lines.length
+      ? ('광고비는 월별 예산 고정비의 브랜드검색 금액(공급가)을 조회 기간에 걸친 날수만큼 나눈 값입니다'
+        + (money.used ? ' · 월별 예산에 없는 달은 「' + SA_COST_SHEET_NAME + '」 에 적어 둔 금액을 씁니다' : '')
+        + ' (브랜드검색은 정액이라 매체가 광고비를 주지 않습니다).')
+      : money.used
       ? ('광고비는 「' + SA_COST_SHEET_NAME + '」 에 적어 둔 금액을 기간에 맞춰 나눈 값입니다 '
         + '(브랜드검색은 정액이라 매체가 광고비를 주지 않습니다). 적은 값은 부가세 포함이고, '
         + '표에는 공급가(÷1.1)가 들어갑니다.')
