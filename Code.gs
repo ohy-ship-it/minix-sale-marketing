@@ -1468,22 +1468,75 @@ function weeklyPut_(payload) {
 
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
+  var finished = false;   // 이번 저장으로 '작성 중 → 작성완료' 가 되었나
+  var grid = [];
   try {
     var sheet = weeklySheet_();
     var last = sheet.getLastRow();
     var at = 0;
+    var was = '';
     if (last > 1) {
-      var have = sheet.getRange(2, 1, last - 1, 2).getValues();
-      for (var i = 0; i < have.length; i++) {
-        if (weeklyDay_(have[i][0]) === week && String(have[i][1]).trim() === part) { at = i + 2; break; }
+      grid = sheet.getRange(2, 1, last - 1, WEEKLY_HEADERS.length).getValues();
+      for (var i = 0; i < grid.length; i++) {
+        if (weeklyDay_(grid[i][0]) === week && String(grid[i][1]).trim() === part) {
+          at = i + 2; was = String(grid[i][4] || ''); grid[i][4] = status; break;
+        }
       }
     }
-    if (!at) at = sheet.getLastRow() + 1;
+    if (!at) {
+      at = sheet.getLastRow() + 1;
+      grid.push([week, part, name, text, status, who, '']);
+    }
     sheet.getRange(at, 1, 1, WEEKLY_HEADERS.length)
       .setValues([[week, part, name, text, status, who, new Date()]]);
-    return { ok: true, week: week, part: part, savedAt: new Date().toISOString() };
+    finished = status === 'done' && was !== 'done' && week !== '__roster';
   } finally {
     lock.releaseLock();
+  }
+  var notice = finished ? weeklyDoneNotify_(week, part, name, grid) : '';
+  return { ok: true, week: week, part: part, savedAt: new Date().toISOString(), notice: notice };
+}
+
+// ── 주간미팅 작성완료 알림 (슬랙) ─────────────────────────────────────
+// 누가 '작성완료' 를 누르면(작성 중 → 완료로 바뀔 때만) 슬랙으로 한 줄 보낸다.
+// 웹훅 주소는 스크립트 속성 SLACK_WEBHOOK_WEEKLY 에 둔다 — 이 파일은 공개 저장소에 올라간다.
+// 웹훅이 없거나 슬랙이 실패해도 저장은 그대로 성공으로 둔다 (알림은 덤이다).
+function weeklyDoneNotify_(week, part, name, grid) {
+  try {
+    var hook = cleanToken_(PropertiesService.getScriptProperties().getProperty('SLACK_WEBHOOK_WEEKLY'));
+    if (!/^https:\/\/hooks\.slack\.com\//.test(hook)) return 'SLACK_WEBHOOK_WEEKLY 없음 — 알림 안 보냄';
+
+    // 뺀 인원(설정 줄)은 세지 않는다
+    var hidden = {};
+    grid.forEach(function (row) {
+      if (String(row[0]).trim() === '__roster' && String(row[1]).trim() === 'hidden') {
+        String(row[3] || '').split(',').forEach(function (key) { if (key.trim()) hidden[key.trim()] = true; });
+      }
+    });
+    var total = 0, done = 0, left = [];
+    grid.forEach(function (row) {
+      var key = String(row[1] || '').trim();
+      if (weeklyDay_(row[0]) !== week || !key || hidden[key]) return;
+      total++;
+      if (String(row[4]) === 'done') done++;
+      else left.push(String(row[2] || key));
+    });
+
+    var start = new Date(week + 'T00:00:00+09:00');
+    var end = new Date(start.getTime() + 6 * 86400000);
+    var fmt = function (d) { return Utilities.formatDate(d, 'Asia/Seoul', 'M/d'); };
+    var text = ':white_check_mark: *' + (name || part) + '* 님이 주간미팅 작성을 완료했습니다'
+      + ' (' + fmt(start) + '~' + fmt(end) + ' 주)'
+      + '\n완료 ' + done + '/' + total
+      + (left.length ? ' · 남은 사람: ' + left.join(', ') : ' · 모두 완료 :tada:');
+    var response = UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json',
+      payload: JSON.stringify({ text: text }), muteHttpExceptions: true });
+    if (response.getResponseCode() >= 400) {
+      return '슬랙 웹훅 (HTTP ' + response.getResponseCode() + '): ' + response.getContentText();
+    }
+    return '슬랙 알림 보냄';
+  } catch (error) {
+    return '슬랙 알림 실패 — ' + error.message;
   }
 }
 
