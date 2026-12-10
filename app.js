@@ -19772,7 +19772,7 @@ if (budgetPlanView) {
     const wide = (hasBrand(sku.name) ? 13 : 12) + (editing ? 2 : 0);   // 믹스짜기 칸이 하나 더 있다
     return `<div class="tool-card bg-sku" data-sku="${name}">
       <div class="bg-sku-head">
-        <span class="bg-sku-name">${name}</span>
+        <span class="bg-sku-name${catOf(sku) === '생활가전' ? ' is-home' : ''}">${name}</span>
         <small class="bg-sku-cat">${escape(catOf(sku))}</small>
         ${editing && plan.skus.length > 1 ? `<span class="bg-sku-move">
           <button type="button" data-bg="skuUp" data-sku="${name}"${at === 0 ? ' disabled' : ''}
