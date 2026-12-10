@@ -3001,7 +3001,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/10-2';
+var META_MAKE_BUILD = '12/10-3';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -3311,6 +3311,7 @@ function metaMake_(payload) {
     var sawCatalog = false;
     var sawPlain = false;  // 제품 세트 없는 광고세트가 하나라도 있나
     var siblingId = '';    // 막히면 통째로 복사할 옆 광고세트
+    var siblingBest = -1;
     try {
       /* 하나만 보지 않는다 — 먼저 잡히는 광고세트에 픽셀이 없을 수 있다.
          여럿을 보고 **픽셀이 붙은 광고세트**를 고른다. */
@@ -3321,8 +3322,13 @@ function metaMake_(payload) {
       var pick = null;
       for (var s = 0; s < sample.length; s += 1) {
         var raw = sample[s].promoted_object || {};
-        // 통째로 복사할 옆 광고세트 — 픽셀 · 제품 세트가 다 붙은 것을 고른다
-        if (sample[s].id && raw.pixel_id && (!siblingId || raw.product_set_id)) siblingId = String(sample[s].id);
+        /* 통째로 복사할 옆 광고세트 — 계정을 가리지 않는다 (CJ · 29CM · 컬리 · 오늘의집 …).
+           점수가 높은 것을 고른다: 픽셀+제품 세트 3 · 픽셀 2 · 제품 세트 1 · 아무것도 없음 0 */
+        var siblingRank = (raw.pixel_id ? 2 : 0) + (raw.product_set_id ? 1 : 0);
+        if (sample[s].id && (!siblingId || siblingRank > siblingBest)) {
+          siblingId = String(sample[s].id);
+          siblingBest = siblingRank;
+        }
         if (metaHasCatalog_(raw)) sawCatalog = true;
         else sawPlain = true;
         if (!productSet && raw.product_set_id) productSet = String(raw.product_set_id);
