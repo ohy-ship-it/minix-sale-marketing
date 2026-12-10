@@ -3001,7 +3001,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/10-1';
+var META_MAKE_BUILD = '12/10-2';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -3310,16 +3310,19 @@ function metaMake_(payload) {
     var productSet = '';   // 같은 캠페인 광고세트가 쓰는 제품 세트
     var sawCatalog = false;
     var sawPlain = false;  // 제품 세트 없는 광고세트가 하나라도 있나
+    var siblingId = '';    // 막히면 통째로 복사할 옆 광고세트
     try {
       /* 하나만 보지 않는다 — 먼저 잡히는 광고세트에 픽셀이 없을 수 있다.
          여럿을 보고 **픽셀이 붙은 광고세트**를 고른다. */
       var sample = metaGraphRetry_(function () {
         return graphAll_('/' + campaignId + '/adsets',
-          { fields: 'promoted_object,optimization_goal,billing_event', limit: 25 }, 1);
+          { fields: 'id,promoted_object,optimization_goal,billing_event', limit: 25 }, 1);
       });
       var pick = null;
       for (var s = 0; s < sample.length; s += 1) {
         var raw = sample[s].promoted_object || {};
+        // 통째로 복사할 옆 광고세트 — 픽셀 · 제품 세트가 다 붙은 것을 고른다
+        if (sample[s].id && raw.pixel_id && (!siblingId || raw.product_set_id)) siblingId = String(sample[s].id);
         if (metaHasCatalog_(raw)) sawCatalog = true;
         else sawPlain = true;
         if (!productSet && raw.product_set_id) productSet = String(raw.product_set_id);
@@ -3509,13 +3512,27 @@ function metaMake_(payload) {
         if (!/픽셀|pixel|제품 세트|product set|홍보 개체|promoted.?object|1815430/i.test(trouble)) break;
       }
     }
+    /* 값을 베껴 보내도 막히면(남의 픽셀이라 토큰 권한이 없는 CJ 캠페인 등)
+       옆 광고세트를 **메타의 복사 기능으로 통째로** 복제하고 이름 · 기간 · 예산 · 타겟만 바꾼다.
+       픽셀 번호를 우리가 보내지 않으므로 픽셀 권한을 따로 묻지 않는다. */
+    var copyNote = '';
+    if (!group && siblingId && /픽셀|pixel|제품 세트|product set|홍보 개체|promoted.?object|1815430|1885015|1487429/i.test(trouble)) {
+      try {
+        group = metaCopyAdset_(siblingId, campaignId, params, budgetKey, campaignBudget);
+        usedPixel = '';
+        log.push('옆 광고세트(' + siblingId + ')를 복사해 만들었습니다 — 픽셀 · 제품 세트 · 기여 설정은 그 광고세트 것 그대로입니다');
+        attribution = '';
+      } catch (error) {
+        copyNote = ' | 옆 광고세트 복사도 실패: ' + String((error && error.message) || error).slice(0, 300);
+      }
+    }
     // 제품 세트를 붙여도 떼어도 안 됐다 — 자동세팅으로는 넣을 수 없는 캠페인이다
     if (!group && /제품 세트|product set/i.test(trouble)) {
       throw new Error(metaCatalogStop_(campaignId) + ' [서버 ' + META_MAKE_BUILD + ' · 메타가 돌려준 말 — '
         + tries.slice(0, tried).map(function (text, n) {
           return (n + 1) + ') ' + pixelOf(text) + ' → '
             + String(whyEach[n] || '(말 없음)').replace(/^메타 API POST [^:]*: /, '').slice(0, 220);
-        }).join(' | ') + ']');
+        }).join(' | ') + copyNote + ']');
     }
     if (!group) {
       // 홍보 개체(픽셀)가 없어서 막혔으면 왜 못 찾았는지를 먼저 말한다
@@ -3535,11 +3552,11 @@ function metaMake_(payload) {
         + JSON.stringify(String(payload.endAt || '')) + ']'
         // 배포가 새 버전인지 오류 문구만 보고 알 수 있게 (이 표시가 없으면 옛 버전이 돌고 있는 것)
         + ' [서버 ' + META_MAKE_BUILD + ' · 써 본 값 ' + tried + '개: '
-        + tries.slice(0, tried).map(pixelOf).join(' · ') + ']');
+        + tries.slice(0, tried).map(pixelOf).join(' · ') + copyNote + ']');
     }
     if (usedPixel) log.push('픽셀을 붙였습니다 (' + pixelOf(usedPixel) + ')');
     if (attribution) log.push('기여 설정: 클릭 후 7일 · 조회 후 1일 · 참여한 조회 후 1일');
-    if (sawCatalog && usedPixel.indexOf('product_set_id') < 0) {
+    if (sawCatalog && !copyNote && usedPixel && usedPixel.indexOf('product_set_id') < 0) {
       log.push('옆 광고세트의 제품 세트는 붙이지 않았습니다 (없이도 들어갔습니다)');
     }
     adsetId = String(group.id || '');
@@ -3564,6 +3581,28 @@ function metaMake_(payload) {
   return { ok: true, source: 'meta', account: account,
     campaign: campaignId, adset: adsetId, adNames: names,
     page: story.pageId, instagram: story.igId, log: log };
+}
+
+/* 옆 광고세트를 같은 캠페인에 복사하고(꺼진 채로, 광고는 빼고) 이름 · 기간 · 예산 · 타겟을 바꾼다.
+   바꾸다 막히면 복사본을 지운다 — 엉뚱한 이름 · 기간의 광고세트가 남지 않게. */
+function metaCopyAdset_(siblingId, campaignId, params, budgetKey, campaignBudget) {
+  var made = graphPost_('/' + siblingId + '/copies', {
+    campaign_id: campaignId, deep_copy: 'false', status_option: 'PAUSED'
+  });
+  var copyId = String(made.copied_adset_id || made.id || '');
+  if (!copyId) throw new Error('복사했는데 번호를 못 받았습니다: ' + JSON.stringify(made).slice(0, 200));
+  var change = { name: params.name, targeting: params.targeting };
+  if (params.start_time) change.start_time = params.start_time;
+  if (params.end_time) change.end_time = params.end_time;
+  if (!campaignBudget && params[budgetKey]) change[budgetKey] = params[budgetKey];
+  try {
+    graphPost_('/' + copyId, change);
+  } catch (error) {
+    try { graphPost_('/' + copyId, { status: 'DELETED' }); } catch (ignore) { /* 지우기도 못 하면 이름으로 알린다 */ }
+    throw new Error('복사본(' + copyId + ')의 이름 · 기간 · 예산을 못 바꿔 지웠습니다 — '
+      + String((error && error.message) || error));
+  }
+  return { id: copyId };
 }
 
 // 그림 한 장을 올려 해시를 받는다. 해시는 크리에이티브가 소재를 가리키는 번호다.
