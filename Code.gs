@@ -3014,7 +3014,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/10-4';
+var META_MAKE_BUILD = '12/10-5';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -3481,8 +3481,9 @@ function metaMake_(payload) {
     /* 기여 설정 — 클릭 후 7일 · 조회 후 1일 · 참여한 조회 후 1일 (기존 29cm 광고세트와 같은 값).
        전환 최적화에서만 이 조합을 받아 준다. 링크클릭 등은 메타가 '클릭 1일'만 허용해
        '조회 기여 기간 오류'(subcode 1885501)로 돌려주므로 넣지 않는다. */
+    // 모든 계정 공통 (12/10 요청). 전환값(VALUE) 최적화도 같은 조합을 받는다.
     var attribution = '';
-    if (optGoal === 'OFFSITE_CONVERSIONS') {
+    if (optGoal === 'OFFSITE_CONVERSIONS' || optGoal === 'VALUE') {
       attribution = JSON.stringify([
         { event_type: 'CLICK_THROUGH', window_days: 7 },
         { event_type: 'VIEW_THROUGH', window_days: 1 },
@@ -3537,10 +3538,13 @@ function metaMake_(payload) {
     var copyNote = '';
     if (!group && siblingId && /픽셀|pixel|제품 세트|product set|홍보 개체|promoted.?object|1815430|1885015|1487429/i.test(trouble)) {
       try {
-        group = metaCopyAdset_(siblingId, campaignId, params, budgetKey, campaignBudget);
+        group = metaCopyAdset_(siblingId, campaignId, params, budgetKey, campaignBudget, attribution);
         usedPixel = '';
-        log.push('옆 광고세트(' + siblingId + ')를 복사해 만들었습니다 — 픽셀 · 제품 세트 · 기여 설정은 그 광고세트 것 그대로입니다');
-        attribution = '';
+        log.push('옆 광고세트(' + siblingId + ')를 복사해 만들었습니다 — 픽셀 · 제품 세트는 그 광고세트 것 그대로입니다');
+        if (group.attributionDropped) {
+          log.push('기여 설정(클릭 7일 · 조회 1일 · 참여 1일)을 메타가 받지 않아 옆 광고세트 값 그대로 둡니다 — ' + group.attributionDropped);
+          attribution = '';
+        }
       } catch (error) {
         copyNote = ' | 옆 광고세트 복사도 실패: ' + String((error && error.message) || error).slice(0, 300);
       }
@@ -3604,7 +3608,7 @@ function metaMake_(payload) {
 
 /* 옆 광고세트를 같은 캠페인에 복사하고(꺼진 채로, 광고는 빼고) 이름 · 기간 · 예산 · 타겟을 바꾼다.
    바꾸다 막히면 복사본을 지운다 — 엉뚱한 이름 · 기간의 광고세트가 남지 않게. */
-function metaCopyAdset_(siblingId, campaignId, params, budgetKey, campaignBudget) {
+function metaCopyAdset_(siblingId, campaignId, params, budgetKey, campaignBudget, attribution) {
   var made = graphPost_('/' + siblingId + '/copies', {
     campaign_id: campaignId, deep_copy: 'false', status_option: 'PAUSED'
   });
@@ -3614,14 +3618,25 @@ function metaCopyAdset_(siblingId, campaignId, params, budgetKey, campaignBudget
   if (params.start_time) change.start_time = params.start_time;
   if (params.end_time) change.end_time = params.end_time;
   if (!campaignBudget && params[budgetKey]) change[budgetKey] = params[budgetKey];
+  if (attribution) change.attribution_spec = attribution;
+  var dropped = '';
   try {
-    graphPost_('/' + copyId, change);
+    try {
+      graphPost_('/' + copyId, change);
+    } catch (first) {
+      // 기여 설정만 막혔으면 그것만 빼고 다시 (옆 광고세트 값이 남는다)
+      var why = String((first && first.message) || first);
+      if (!change.attribution_spec || !/기여|attribution|1885501/i.test(why)) throw first;
+      delete change.attribution_spec;
+      dropped = why;
+      graphPost_('/' + copyId, change);
+    }
   } catch (error) {
     try { graphPost_('/' + copyId, { status: 'DELETED' }); } catch (ignore) { /* 지우기도 못 하면 이름으로 알린다 */ }
     throw new Error('복사본(' + copyId + ')의 이름 · 기간 · 예산을 못 바꿔 지웠습니다 — '
       + String((error && error.message) || error));
   }
-  return { id: copyId };
+  return { id: copyId, attributionDropped: dropped };
 }
 
 // 그림 한 장을 올려 해시를 받는다. 해시는 크리에이티브가 소재를 가리키는 번호다.
