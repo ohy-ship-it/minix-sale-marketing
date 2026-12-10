@@ -3001,7 +3001,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/9-1';
+var META_MAKE_BUILD = '12/10-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -3351,7 +3351,13 @@ function metaMake_(payload) {
     if (promoted) bases.push(JSON.parse(promoted));
     /* 판매 캠페인이면 최적화가 전환이 아니어도 픽셀을 붙여야 한다
        ('광고 세트의 홍보 개체를 선택하세요' · subcode 1815430). */
-    var needPixel = optGoal === 'OFFSITE_CONVERSIONS' || campaignObjective === 'OUTCOME_SALES';
+    /* CJ 처럼 옆 광고세트가 **제품 세트만** 달고 픽셀은 안 보이는 카탈로그 캠페인
+       (목적 PRODUCT_CATALOG_SALES · 최적화 VALUE 등)도 픽셀을 함께 보내야 들어간다 —
+       픽셀 없이 제품 세트만 보내면 '홍보 개체 ID 일부가 개체와 맞지 않습니다'
+       (subcode 1885015) 로 되돌려준다. 그래서 이런 때도 픽셀을 찾아 붙여 본다. */
+    var needPixel = optGoal === 'OFFSITE_CONVERSIONS' || optGoal === 'VALUE'
+      || /SALES|CONVERSIONS/.test(campaignObjective)
+      || !!productSet || sawCatalog;
     if (needPixel) {
       var want = bases[0] || {};
       var addPixel = function (id, name) {
