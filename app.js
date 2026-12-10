@@ -17292,7 +17292,7 @@ if (eventReport) {
     const rev = revOf(rows);
     return `<div class="tool-card bg-sku">
       <div class="bg-sku-head">
-        <span class="bg-sku-name">${escape(name) || '(SKU 없음)'}</span>
+        <span class="bg-sku-name${catOf(name) === '생활가전' ? ' is-home' : ''}">${escape(name) || '(SKU 없음)'}</span>
         <small class="bg-sku-cat">${num(sum.rows)}줄</small>
       </div>
       <div class="bg-stats">
