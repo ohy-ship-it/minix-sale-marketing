@@ -2492,6 +2492,8 @@ var META_WINDOWS = ['1d_click', '7d_click'];
 // 앱이 action 을 담아 보내면 시트 적재 대신 이쪽으로 온다.
 function handleAction_(payload) {
   try {
+    // 메타 계정별 토큰을 고르려고 계정번호를 적어 둔다 (metaToken_)
+    META_TOKEN_ACCOUNT = String((payload && payload.account) || '').replace(/^act_/, '').replace(/[^0-9]/g, '');
     if (payload.action === 'metaAccounts') return { ok: true, accounts: metaAccounts_() };
     if (payload.action === 'metaCampaigns') return metaCampaigns_(payload);
     if (payload.action === 'metaMake') return metaMake_(payload);
@@ -2592,8 +2594,19 @@ function handleAction_(payload) {
   }
 }
 
+/* 계정별 토큰 — 스크립트 속성 META_ACCESS_TOKEN_<계정번호> 가 있으면 그 계정 요청만 그 토큰을 쓴다.
+   CJ 처럼 남의 픽셀을 쓰는 계정은 시스템 사용자 「자동화」 토큰으로는 픽셀 권한이 없어 광고세트를
+   못 만든다 (복사도 막힌다). 11/27 전처럼 그 픽셀 권한이 있는 사람에게서 나온 토큰을 그 계정에만 쓴다.
+   handleAction_ 가 요청의 account 로 정해 둔다 (실행마다 새로 시작하므로 다른 요청에 새지 않는다). */
+var META_TOKEN_ACCOUNT = '';
+
 function metaToken_() {
-  var raw = PropertiesService.getScriptProperties().getProperty('META_ACCESS_TOKEN');
+  var props = PropertiesService.getScriptProperties();
+  if (META_TOKEN_ACCOUNT) {
+    var own = cleanToken_(props.getProperty('META_ACCESS_TOKEN_' + META_TOKEN_ACCOUNT));
+    if (own) return own;
+  }
+  var raw = props.getProperty('META_ACCESS_TOKEN');
   var token = cleanToken_(raw);
   if (!token) {
     throw new Error('META_ACCESS_TOKEN 스크립트 속성이 없습니다. '
@@ -3001,7 +3014,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/10-3';
+var META_MAKE_BUILD = '12/10-4';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
