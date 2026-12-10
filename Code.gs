@@ -3014,7 +3014,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/10-5';
+var META_MAKE_BUILD = '12/10-6';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -3673,15 +3673,34 @@ function metaVideoStart_(payload) {
   var account = metaAccountId_(payload.account);
   var size = Math.round(Number(payload.fileSize) || 0);
   if (size <= 0) throw new Error('영상 크기를 알 수 없습니다.');
-  var body = graphPost_('/' + account + '/advideos', {
-    upload_phase: 'start', file_size: size
-  });
+  var target = '/' + account + '/advideos';
+  var note = '';
+  var body;
+  try {
+    body = graphPost_(target, { upload_phase: 'start', file_size: size });
+  } catch (error) {
+    /* 페이지 토큰(옛 토큰)은 광고 계정 영상함에 못 올린다 — 'An unknown error' 로만 돌아온다 (12/10).
+       대신 그 페이지의 영상함에 **게시하지 않은 영상**으로 올린다. 광고 소재는 페이지 영상 번호로도 만들 수 있다.
+       페이지 토큰이 아니면 다른 길이 없으니 원래 오류를 그대로 올린다. */
+    var page = metaTokenPage_();
+    if (!page.id) throw error;
+    target = '/' + page.id + '/videos';
+    body = graphPost_(target, { upload_phase: 'start', file_size: size });
+    note = '광고 계정에 못 올려 페이지 「' + (page.name || page.id) + '」 영상함에 게시 안 함으로 올립니다';
+  }
   if (!body.upload_session_id || !body.video_id) {
     throw new Error('영상 올릴 자리를 받지 못했습니다: ' + JSON.stringify(body).slice(0, 200));
   }
+  // 조각 · 마무리도 같은 곳으로 보내야 한다. 화면은 몰라도 되게 세션으로 기억해 둔다.
+  CacheService.getScriptCache().put('metaVideoTarget:' + body.upload_session_id, target, 21600);
   return { ok: true, source: 'meta', session: String(body.upload_session_id),
     video: String(body.video_id), start: Number(body.start_offset || 0),
-    end: Number(body.end_offset || 0) };
+    end: Number(body.end_offset || 0), note: note };
+}
+
+// 그 세션이 올라가는 곳 (광고 계정 영상함 또는 페이지 영상함)
+function metaVideoTarget_(account, session) {
+  return CacheService.getScriptCache().get('metaVideoTarget:' + session) || ('/' + account + '/advideos');
 }
 
 function metaVideoChunk_(payload) {
@@ -3694,7 +3713,7 @@ function metaVideoChunk_(payload) {
 
   var blob = Utilities.newBlob(Utilities.base64Decode(String(payload.chunk)),
     'application/octet-stream', String(payload.fileName || 'video.mp4'));
-  var response = UrlFetchApp.fetch(GRAPH_URL + '/' + account + '/advideos', {
+  var response = UrlFetchApp.fetch(GRAPH_URL + metaVideoTarget_(account, session), {
     method: 'post',
     payload: {
       access_token: metaToken_(), upload_phase: 'transfer',
@@ -3711,10 +3730,11 @@ function metaVideoFinish_(payload) {
   var account = metaAccountId_(payload.account);
   var session = String(payload.session || '').trim();
   if (!session) throw new Error('영상 올리는 자리(세션)가 없습니다.');
-  graphPost_('/' + account + '/advideos', {
-    upload_phase: 'finish', upload_session_id: session,
-    title: String(payload.title || '')
-  });
+  var target = metaVideoTarget_(account, session);
+  var done = { upload_phase: 'finish', upload_session_id: session, title: String(payload.title || '') };
+  // 페이지 영상함으로 올린 것은 **페이지 피드에 게시하지 않는다** (광고 소재로만 쓴다)
+  if (target.indexOf('/advideos') < 0) done.published = 'false';
+  graphPost_(target, done);
   return { ok: true, source: 'meta', session: session };
 }
 
