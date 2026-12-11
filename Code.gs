@@ -2588,6 +2588,8 @@ function handleAction_(payload) {
     // 카페24 — 아침에 쌓아 둔 카페24주문 탭을 읽어 상품별 주문 건수를 센다
     if (payload.action === 'cafe24Lookup') return cafe24Lookup_(payload);
     if (payload.action === 'cafe24CaAppend') return cafe24CaAppend_(payload);
+    // 카페24 30일 적재가 멈췄는지만 가볍게 — naverFresh 처럼 화면이 팝업을 띄울지 가린다
+    if (payload.action === 'cafe24Fresh') return cafe24Fresh_();
     return { ok: false, error: '모르는 요청입니다: ' + payload.action };
   } catch (error) {
     return { ok: false, error: String(error && error.message ? error.message : error) };
@@ -3014,7 +3016,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/10-6';
+var META_MAKE_BUILD = '12/11-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12426,6 +12428,22 @@ function cafe24CaAppend_(payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* 카페24 30일 적재가 멈췄는지 (화면이 열릴 때마다 묻는다).
+   GFA 와 같은 까닭이다 — PC 의 크롬이 닫히거나 카페24 관리자 로그인이 풀리면 조용히 멈춘다.
+   2026-10-08 부터 두 달을 그렇게 흘렸다. 탭을 훑지 않고 적재 때 남기는 속성 한 칸만 본다. */
+function cafe24Fresh_() {
+  var last = cafe24Prop_('CAFE24_CA_LAST_RUN');
+  var when = last ? new Date(last).getTime() : 0;
+  if (!when || isNaN(when)) when = 0;
+  return {
+    ok: true,
+    source: 'cafe24',
+    loadedAt: when ? new Date(when).toISOString() : '',
+    hours: when ? Math.floor((Date.now() - when) / 3600000) : null,
+    checkedAt: new Date().toISOString()
+  };
 }
 
 /* 카페24 결과 화면용 — 고른 기간의 30일 기여 숫자를 UTM 조합별로 더한다.

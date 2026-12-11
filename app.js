@@ -22190,11 +22190,11 @@ const gfaDay = () => {
   // sv-SE 로 뽑으면 YYYY-MM-DD 다 (보는 사람의 시간대로)
   try { return new Date().toLocaleDateString('sv-SE'); } catch { return String(new Date().getDate()); }
 };
-const gfaHushed = () => {
-  try { return localStorage.getItem(GFA_HUSH_KEY) === gfaDay(); } catch { return false; }
+const gfaHushed = (key = GFA_HUSH_KEY) => {
+  try { return localStorage.getItem(key) === gfaDay(); } catch { return false; }
 };
-const gfaHush = () => {
-  try { localStorage.setItem(GFA_HUSH_KEY, gfaDay()); } catch { /* 거들기다 */ }
+const gfaHush = (key = GFA_HUSH_KEY) => {
+  try { localStorage.setItem(key, gfaDay()); } catch { /* 거들기다 */ }
 };
 
 const gfaWhen = (iso) => {
@@ -22208,15 +22208,13 @@ const gfaWhen = (iso) => {
 const gfaGap = (hours) => (hours >= 48 ? `${Math.floor(hours / 24)}일`
   : hours >= 24 ? '하루' : `${hours}시간`);
 
-const gfaShow = (body) => {
-  if (document.querySelector('.gfa-stale')) return;         // 이미 떠 있다
-  const box = document.createElement('div');
-  box.className = 'gfa-stale';
-  box.innerHTML = `<div class="gfa-stale-card" role="alertdialog" aria-labelledby="gfa-stale-title">
-      <div class="gfa-stale-mark"><i data-lucide="alert-triangle"></i></div>
-      <h2 id="gfa-stale-title">네이버 GFA 성과가 <b class="gfa-stale-gap"></b>째 안 들어오고 있습니다</h2>
-      <p class="gfa-stale-when">마지막 적재 <b class="gfa-stale-at"></b></p>
-      <p class="gfa-stale-why">GFA 는 공개 API 가 없어 <b>적재 PC</b> 가 하루 세 번 받아 와야 합니다.
+/* 팝업 글. GFA 와 카페24(30일 기여) 둘이 같은 모양을 쓴다 — 고정된 글이라 HTML 로 둔다.
+   숫자 · 날짜만 아래에서 글자로 넣는다. */
+const STALE_TEXT = {
+  gfa: {
+    hushKey: GFA_HUSH_KEY,
+    title: '네이버 GFA 성과가',
+    body: `<p class="gfa-stale-why">GFA 는 공개 API 가 없어 <b>적재 PC</b> 가 하루 세 번 받아 와야 합니다.
         그 PC 의 크롬이 닫혔거나 네이버 로그인이 풀린 것입니다 —
         <b>매체별 성과 · 소재별 결과의 네이버 숫자가 그만큼 비어 있습니다.</b></p>
       <ol class="gfa-stale-how">
@@ -22226,7 +22224,38 @@ const gfaShow = (body) => {
         <li>이 화면을 새로고침</li>
       </ol>
       <p class="gfa-stale-note">며칠 넘게 멈춰 있었으면 2번만으로는 모자랍니다 (한 번에 최근 7일만 받습니다).
-        자세한 순서는 적재 폴더의 <b>GFA적재-읽어주세요.txt</b> 에 있습니다.</p>
+        자세한 순서는 적재 폴더의 <b>GFA적재-읽어주세요.txt</b> 에 있습니다.</p>`,
+  },
+  cafe24: {
+    hushKey: 'minix-cafe24-hush-v1',
+    title: '카페24 애널리틱스(30일 기여) 숫자가',
+    body: `<p class="gfa-stale-why">30일 기여 숫자는 카페24 API 에 없어 <b>적재 PC</b> 가 하루 세 번 받아 와야 합니다.
+        그 PC 의 크롬이 닫혔거나 카페24 관리자 로그인이 풀린 것입니다 —
+        <b>카페24 결과의 '애널리틱스 기준 · 기여기간 30일' 표가 그만큼 비어 있습니다.</b></p>
+      <ol class="gfa-stale-how">
+        <li>적재 PC 에서 <b>카페24적재.bat</b> 을 두 번 누르기</li>
+        <li>열린 크롬에서 카페24 관리자 로그인 → 그 창에서 아무 키 (빈 날부터 저절로 메웁니다)</li>
+        <li>이 화면을 새로고침</li>
+      </ol>
+      <p class="gfa-stale-note">크롬 창은 닫지 말고 최소화만 해 두세요.
+        자세한 순서는 적재 폴더의 <b>카페24적재-읽어주세요.txt</b> 에 있습니다.</p>`,
+  },
+};
+const staleQueue = [];
+
+const gfaShow = (body, kind = 'gfa') => {
+  if (document.querySelector('.gfa-stale')) {              // 하나가 떠 있으면 닫힌 뒤에 띄운다
+    staleQueue.push([body, kind]);
+    return;
+  }
+  const text = STALE_TEXT[kind] || STALE_TEXT.gfa;
+  const box = document.createElement('div');
+  box.className = 'gfa-stale';
+  box.innerHTML = `<div class="gfa-stale-card" role="alertdialog" aria-labelledby="gfa-stale-title">
+      <div class="gfa-stale-mark"><i data-lucide="alert-triangle"></i></div>
+      <h2 id="gfa-stale-title">${text.title} <b class="gfa-stale-gap"></b>째 안 들어오고 있습니다</h2>
+      <p class="gfa-stale-when">마지막 적재 <b class="gfa-stale-at"></b></p>
+      ${text.body}
       <div class="gfa-stale-acts">
         <button type="button" class="gfa-stale-hush">오늘은 그만 보기</button>
         <button type="button" class="gfa-stale-close">닫기</button>
@@ -22237,9 +22266,15 @@ const gfaShow = (body) => {
   box.querySelector('.gfa-stale-gap').textContent = gfaGap(body.hours);
   box.querySelector('.gfa-stale-at').textContent = gfaWhen(body.loadedAt);
 
-  const shut = () => { box.remove(); document.documentElement.classList.remove('is-gfa-stale'); };
+  const shut = () => {
+    if (!box.isConnected) return;
+    box.remove();
+    document.documentElement.classList.remove('is-gfa-stale');
+    const next = staleQueue.shift();
+    if (next) window.setTimeout(() => gfaShow(next[0], next[1]), 300);
+  };
   box.querySelector('.gfa-stale-close').addEventListener('click', shut);
-  box.querySelector('.gfa-stale-hush').addEventListener('click', () => { gfaHush(); shut(); });
+  box.querySelector('.gfa-stale-hush').addEventListener('click', () => { gfaHush(text.hushKey); shut(); });
   box.addEventListener('click', (event) => { if (event.target === box) shut(); });
   document.addEventListener('keydown', function escOnce(event) {
     if (event.key !== 'Escape') return;
@@ -22253,26 +22288,33 @@ const gfaShow = (body) => {
 };
 
 const gfaWatch = () => {
-  if (gfaHushed() || !gfaMine()) return;
-  askSheet({ action: 'naverFresh' })
-    .then((body) => {
-      if (!body || typeof body.hours !== 'number') return;   // 적재 기록이 아예 없으면 조용히 둔다
-      if (body.hours < GFA_STALE_HOURS) return;
-      gfaShow(body);
-    })
-    .catch(() => { /* 로그인 전이거나 시트가 느린 것이다. 알림 때문에 화면을 막지 않는다 */ });
+  if (!gfaMine()) return;
+  // GFA 와 카페24(30일 기여) 둘 다 묻는다. 둘 다 멈췄으면 하나를 닫을 때 다음 것이 뜬다.
+  [['gfa', 'naverFresh'], ['cafe24', 'cafe24Fresh']].forEach(([kind, action]) => {
+    if (gfaHushed(STALE_TEXT[kind].hushKey)) return;
+    askSheet({ action })
+      .then((body) => {
+        if (!body || typeof body.hours !== 'number') return;   // 적재 기록이 아예 없으면 조용히 둔다
+        if (body.hours < GFA_STALE_HOURS) return;
+        gfaShow(body, kind);
+      })
+      .catch(() => { /* 로그인 전이거나 시트가 느린 것이다. 알림 때문에 화면을 막지 않는다 */ });
+  });
 };
 
 /* 눈으로 한 번 보려고 둔 길. 주소에 ?gfa-demo=1 을 붙이면 그 자리에서 띄운다.
    (숫자를 적으면 그만큼 멈춘 것으로 친다 — ?gfa-demo=72 면 사흘)
    진짜로 멈출 때까지 기다리지 않고 글 · 모양 · 단추를 확인할 수 있어야 한다.
    시트에 묻지 않으므로 적재가 멀쩡해도 뜬다. */
+// 카페24 것은 ?cafe24-demo=1 (둘 다 주면 GFA 를 닫은 뒤 카페24 것이 뜬다)
 const gfaDemo = () => {
-  let found = '';
-  try { found = new URLSearchParams(location.search).get('gfa-demo') || ''; } catch { found = ''; }
-  if (!found) return;
-  const hours = Number(found) > 1 ? Number(found) : 30;
-  gfaShow({ hours: hours, loadedAt: new Date(Date.now() - hours * 3600000).toISOString() });
+  let query = null;
+  try { query = new URLSearchParams(location.search); } catch { return; }
+  [['gfa', query.get('gfa-demo')], ['cafe24', query.get('cafe24-demo')]].forEach(([kind, found]) => {
+    if (!found) return;
+    const hours = Number(found) > 1 ? Number(found) : 30;
+    gfaShow({ hours: hours, loadedAt: new Date(Date.now() - hours * 3600000).toISOString() }, kind);
+  });
 };
 
 window.setTimeout(gfaDemo, 600);
