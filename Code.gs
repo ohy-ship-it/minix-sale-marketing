@@ -3018,7 +3018,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-4';
+var META_MAKE_BUILD = '12/11-5';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12577,7 +12577,22 @@ function secretTrack_(payload) {
     ask.filtering = JSON.stringify([{ field: 'campaign.name', operator: 'CONTAIN', value: campaignWord }]);
   }
   var squash = function (text) { return String(text || '').toLowerCase().replace(/\s+/g, ''); };
-  var rows = graphAll_('/' + account + '/insights', ask, 20).filter(function (row) {
+  /* 100일을 한 번에 날짜별로 물으면 메타가 '예기치 않은 오류' 를 돌려준다 (12/11).
+     그래서 31일씩 끊어 묻고, 한 토막이 넘어지면 한 번 더 묻는다. */
+  var raw = [];
+  for (var from = since; from <= until;) {
+    var stop = Utilities.formatDate(new Date(Date.parse(from + 'T12:00:00+09:00') + 30 * 86400000),
+      'Asia/Seoul', 'yyyy-MM-dd');
+    if (stop > until) stop = until;
+    ask.time_range = JSON.stringify({ since: from, until: stop });
+    var part;
+    try { part = graphAll_('/' + account + '/insights', ask, 20); }
+    catch (error) { Utilities.sleep(2000); part = graphAll_('/' + account + '/insights', ask, 20); }
+    raw = raw.concat(part);
+    from = Utilities.formatDate(new Date(Date.parse(stop + 'T12:00:00+09:00') + 86400000),
+      'Asia/Seoul', 'yyyy-MM-dd');
+  }
+  var rows = raw.filter(function (row) {
     // 거르기를 못 알아들었을 때를 대비해 캠페인 이름도 여기서 한 번 더 본다
     if (campaignWord && squash(row.campaign_name).indexOf(squash(campaignWord)) < 0) return false;
     var name = squash(row.adset_name);
