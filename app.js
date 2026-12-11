@@ -22532,8 +22532,8 @@ if (personalLjm) {
         <button type="button" class="perf-chip" data-ljm="range" data-days="90">최근 90일</button>
         <button type="button" class="perf-chip" data-ljm="range" data-days="month">이번 달</button>
       </span>
-      <label class="perf-sort" title="카페24주문 탭에서 상품 이름에 이 말이 든 주문을 셉니다 (쉼표로 여러 개)">카페24 상품
-        <input type="search" data-ljm="product" value="${escape(product)}" placeholder="예: 플렌더" style="width:140px"></label>
+      <label class="perf-sort" title="카페24주문 탭에서 상품명 · 상품코드에 이 말이 든 주문, 또는 상품번호가 같은 주문을 셉니다 (쉼표로 여러 개)">카페24 상품
+        <input type="search" data-ljm="product" value="${escape(product)}" placeholder="상품명 · 코드 · 번호" style="width:160px"></label>
       <button type="button" class="tool-copy-all" data-ljm="load"${status === 'loading' ? ' disabled' : ''}>
         <i data-lucide="refresh-cw"></i>${status === 'loading' ? '받는 중…' : '조회'}</button>
     </div>

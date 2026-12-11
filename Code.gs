@@ -3018,7 +3018,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-6';
+var META_MAKE_BUILD = '12/11-7';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12620,8 +12620,8 @@ function secretTrack_(payload) {
   return result;
 }
 
-// 카페24주문 탭 — 상품 이름에 product 가 든 주문을 날짜별로 센다 (정상 · 취소 따로).
-// 쉼표로 여러 말을 넣을 수 있다. 세는 법은 카페24 결과(cafe24LookupRun_)와 같다.
+// 카페24주문 탭 — 상품명 · 상품코드에 product 가 든 주문(또는 상품번호가 같은 주문)을 날짜별로 센다.
+// 쉼표로 여러 말을 넣을 수 있다. 찾는 법 · 세는 법은 카페24 결과(cafe24LookupRun_)와 같다 (12/11).
 function secretCafe24Days_(since, until, product) {
   var out = { days: [], lastRun: cafe24Prop_('CAFE24_LAST_RUN'), dataSince: '', dataUntil: '', notice: '' };
   var squash = function (text) { return String(text || '').toLowerCase().replace(/\s+/g, ''); };
@@ -12641,7 +12641,12 @@ function secretCafe24Days_(since, until, product) {
     var day = naverDay_(line[0]);
     if (!day || day < since || day > until) return;
     var name = squash(line[7]);
-    if (words.length && !words.some(function (one) { return name.indexOf(one) >= 0; })) return;
+    var code = squash(line[6]);
+    var number = String(line[5] || '').trim();
+    if (words.length && !words.some(function (one) {
+      if (/^\d+$/.test(one) && one === number) return true;   // 상품번호는 똑같아야
+      return name.indexOf(one) >= 0 || (code && code.indexOf(one) >= 0);
+    })) return;
     if (!byDay[day]) byDay[day] = { day: day, orders: {}, qty: 0, amount: 0, cancels: {}, cancelQty: 0 };
     var one = byDay[day];
     var orderId = String(line[3] || '');
