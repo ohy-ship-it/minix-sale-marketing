@@ -3016,7 +3016,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-1';
+var META_MAKE_BUILD = '12/11-2';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12201,7 +12201,29 @@ function cafe24Probe() {
 //   매출        판매가(옵션가 포함) × 수량. 쿠폰 · 적립금 할인 전 금액이다
 var CAFE24_LOOKUP_PRODUCTS = 200;
 
+// 12/11 속도: 화면 탭마다 필요한 쪽만 센다 (part = 'order' 주문서 · 'ca' 애널리틱스 · 비우면 둘 다).
+// 같은 조건은 10분 담아 둔다. 적재 시각이 열쇠에 들어 있어 새로 적재되면 바로 새로 센다.
 function cafe24Lookup_(payload) {
+  var part = String((payload && payload.part) || '');
+  var cache = CacheService.getScriptCache();
+  var key = 'c24l|' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+    [part, String((payload && payload.q) || ''), String((payload && payload.since) || ''),
+      String((payload && payload.until) || ''), cafe24Prop_('CAFE24_LAST_RUN'),
+      cafe24Prop_('CAFE24_CA_LAST_RUN'), META_MAKE_BUILD].join('|'), Utilities.Charset.UTF_8));
+  if (!(payload && payload.fresh)) {
+    var kept = cacheGet_(cache, key);
+    if (kept) {
+      var old = JSON.parse(kept);
+      old.cached = true;
+      return old;
+    }
+  }
+  var body = cafe24LookupRun_(payload, part);
+  cachePut_(cache, key, JSON.stringify(body), 600);
+  return body;
+}
+
+function cafe24LookupRun_(payload, part) {
   var since = String((payload && payload.since) || '').slice(0, 10);
   var until = String((payload && payload.until) || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !/^\d{4}-\d{2}-\d{2}$/.test(until)) {
@@ -12228,21 +12250,24 @@ function cafe24Lookup_(payload) {
   var lastRun = cafe24Prop_('CAFE24_LAST_RUN');
   var empty = { ok: true, since: since, until: until, q: words.join(','), lastRun: lastRun,
     dataSince: '', dataUntil: '', total: { orders: 0, qty: 0, amount: 0, cancelOrders: 0, cancelQty: 0 },
-    products: [], days: [], url: SHEET_URL_ };
+    products: [], url: SHEET_URL_ };
+  if (part === 'ca') {
+    empty.ca = cafe24LookupCa_(book, since, until);
+    return empty;
+  }
   if (!sheet || sheet.getLastRow() < 2) {
     empty.notice = '카페24주문 탭이 아직 없습니다 — 시트 메뉴 UTM → 카페24 → "지금 한 번 적재" 를 먼저 눌러 주세요.';
     return empty;
   }
 
-  var grid = sheet.getRange(2, 1, sheet.getLastRow() - 1, CAFE24_ORDER_HEADERS.length).getValues();
+  // 쓰는 칸은 A~M (날짜 · 주문번호 · 상품번호 · 코드 · 이름 · 수량 · 금액 · 상태) 까지다
+  var grid = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.min(13, CAFE24_ORDER_HEADERS.length)).getValues();
   var dataSince = '';
   var dataUntil = '';
   var orders = {};        // 정상 주문번호
   var cancels = {};       // 취소 · 반품 주문번호
   var total = { orders: 0, qty: 0, amount: 0, cancelOrders: 0, cancelQty: 0 };
   var byProduct = {};
-  var byDay = {};
-  var mine = {};          // 걸린 정상 주문번호 → 그 주문에서 걸린 상품의 수량 · 매출 (UTM 에 붙인다)
 
   grid.forEach(function (line) {
     var day = naverDay_(line[0]);
@@ -12265,22 +12290,14 @@ function cafe24Lookup_(payload) {
       byProduct[key] = { number: number, name: name, orders: {}, qty: 0, amount: 0, cancels: {}, cancelQty: 0 };
     }
     var product = byProduct[key];
-    if (!byDay[day]) byDay[day] = { day: day, orders: {}, qty: 0, amount: 0 };
 
     if (normal) {
       orders[orderId] = true;
-      if (!mine[orderId]) mine[orderId] = { day: day, qty: 0, amount: 0, names: [] };
-      mine[orderId].qty += qty;
-      mine[orderId].amount += amount;
-      if (mine[orderId].names.indexOf(name) < 0) mine[orderId].names.push(name);
       total.qty += qty;
       total.amount += amount;
       product.orders[orderId] = true;
       product.qty += qty;
       product.amount += amount;
-      byDay[day].orders[orderId] = true;
-      byDay[day].qty += qty;
-      byDay[day].amount += amount;
     } else {
       cancels[orderId] = true;
       total.cancelQty += qty;
@@ -12298,20 +12315,13 @@ function cafe24Lookup_(payload) {
       qty: one.qty, amount: one.amount, cancelOrders: Object.keys(one.cancels).length, cancelQty: one.cancelQty };
   }).sort(function (a, b) { return b.qty - a.qty || b.orders - a.orders; });
 
-  // 주문이 없던 날도 0 으로 채워 둔다 (빈 날이 빠지면 추이가 이어 보인다)
-  var days = cafe24Days_(since, until).map(function (day) {
-    var one = byDay[day];
-    return { day: day, orders: one ? Object.keys(one.orders).length : 0,
-      qty: one ? one.qty : 0, amount: one ? one.amount : 0 };
-  });
-
-  var utm = cafe24LookupUtm_(book, mine);
-  var ca = cafe24LookupCa_(book, since, until);
+  // UTM(2시간) 표 · 날짜별 추이는 화면에서 뺐으므로 더는 세지 않는다 (12/11)
+  var ca = part === 'order' ? null : cafe24LookupCa_(book, since, until);
 
   return { ok: true, since: since, until: until, q: words.join(','), lastRun: lastRun,
     dataSince: dataSince, dataUntil: dataUntil, total: total,
     products: products.slice(0, CAFE24_LOOKUP_PRODUCTS), productCount: products.length,
-    days: days, utm: utm, ca: ca, url: SHEET_URL_ + '#gid=' + sheet.getSheetId(), fetchedAt: new Date().toISOString() };
+    ca: ca, url: SHEET_URL_ + '#gid=' + sheet.getSheetId(), fetchedAt: new Date().toISOString() };
 }
 
 /* 걸린 주문을 카페24UTM주문 탭과 주문번호로 잇는다.

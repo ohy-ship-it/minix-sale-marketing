@@ -14080,10 +14080,22 @@ if (cafe24Result) {
     state = 'loading';
     render();
     try { window.localStorage.setItem('minix-cafe24-q', query); } catch (ignore) { /* 거들기다 */ }
-    askSheet({ action: 'cafe24Lookup', q: query, since, until })
-      .then((body) => { found = body; state = 'ready'; error = ''; render(); })
-      .catch((reason) => { state = 'error'; error = reason.message; render(); });
+    // 12/11 속도: 보고 있는 탭 쪽만 받는다. 애널리틱스는 상품 검색과 상관없어 기간만 맞으면 다시 쓴다.
+    const part = view;
+    const key = want();
+    askSheet({ action: 'cafe24Lookup', q: query, since, until, part })
+      .then((body) => {
+        got[part] = body;
+        gotKey[part] = key;
+        if (view === part && want() === key) { found = body; state = 'ready'; error = ''; render(); }
+      })
+      .catch((reason) => {
+        if (view === part && want() === key) { state = 'error'; error = reason.message; render(); }
+      });
   };
+  const got = { order: null, ca: null };
+  const gotKey = { order: '', ca: '' };
+  const want = () => (view === 'ca' ? `${since}|${until}` : `${query}|${since}|${until}`);
 
   const tile = (label, value, note) => `<div class="page-stat"><small>${label}</small>
     <strong>${value}</strong>${note ? `<em>${note}</em>` : ''}</div>`;
@@ -14335,12 +14347,18 @@ if (cafe24Result) {
 
   cafe24Result.addEventListener('click', (event) => {
     if (event.target.closest('[data-cafe="go"]')) { look(); return; }
-    // 탭은 이미 받아 둔 결과로 다시 그리기만 한다 (두 쪽 숫자가 한 번에 온다)
+    // 탭: 같은 조건으로 이미 받아 둔 쪽이면 다시 그리기만, 아니면 그 쪽만 새로 받는다
     const tab = event.target.closest('[data-cafe="view"]');
     if (tab) {
       view = tab.dataset.viewKey === 'ca' ? 'ca' : 'order';
       try { window.localStorage.setItem('minix-cafe24-view', view); } catch (ignore) { /* 거들기다 */ }
-      render();
+      if (got[view] && gotKey[view] === want()) {
+        found = got[view]; state = 'ready'; error = ''; render();
+      } else if (state !== 'idle') {
+        look();
+      } else {
+        render();
+      }
       return;
     }
     const caCopy = event.target.closest('[data-cafe="ca-copy"]');
