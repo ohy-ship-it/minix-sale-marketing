@@ -14049,7 +14049,7 @@ if (pagePerformance) {
 }
 
 // ── 카페24 결과 ────────────────────────────────────────────────────
-// 자사몰(카페24) 주문을 상품명 · 상품번호로 찾아 주문 건수 · 판매 수량 · 매출 · 취소·반품을 본다.
+// 자사몰(카페24) 주문을 상품명 · 상품번호 · 상품코드로 찾아 주문 건수 · 판매 수량 · 매출 · 취소·반품을 본다.
 // 카페24 를 바로 부르지 않는다 — 아침마다 적재 시트의 카페24주문 탭에 쌓아 둔 것을 읽는다
 // (Code.gs 의 cafe24Lookup_). 그래서 숫자는 **마지막 적재 시각까지**다.
 // UTM(2시간) 표는 12/11 요청으로 뺐다. 애널리틱스(30일 기여)는 따로 탭으로 본다.
@@ -14125,11 +14125,13 @@ if (cafe24Result) {
     return `<div class="tool-card">
       <div class="tool-list-head"><h3>상품별 <small>${num(found.productCount)}개${more}</small></h3></div>
       <div class="tool-table-wrap"><table class="tool-table cafe24-table">
-        <thead><tr><th>상품번호</th><th>상품명</th><th class="perf-num">주문 건수</th><th class="perf-num">판매 수량</th>
+        <thead><tr><th>상품번호</th><th>상품코드</th><th>상품명</th><th class="perf-num">주문 건수</th><th class="perf-num">판매 수량</th>
           <th class="perf-num">매출</th><th class="perf-num">취소·반품</th></tr></thead>
         <tbody>${rows.map((row) => `<tr>
           <td><button type="button" class="page-link" data-cafe="pick" data-q="${escapeHtml(row.number)}"
             title="이 상품번호로 다시 찾기">${escapeHtml(row.number || '—')}</button></td>
+          <td>${row.code ? `<button type="button" class="page-link" data-cafe="pick" data-q="${escapeHtml(row.code)}"
+            title="이 상품코드로 다시 찾기">${escapeHtml(row.code)}</button>` : '<span class="tool-blank">—</span>'}</td>
           <td>${escapeHtml(row.name)}</td>
           <td class="perf-num"><b>${num(row.orders)}</b></td>
           <td class="perf-num">${num(row.qty)}</td>
@@ -14276,7 +14278,7 @@ if (cafe24Result) {
     if (!found.productCount) {
       return `${outside}<div class="tool-card page-miss"><b>${query ? `'${escapeHtml(query)}' 가 들어간 ` : ''}주문이 없습니다.</b>
         <p>${escapeHtml(since)} ~ ${escapeHtml(until)} 사이에서 찾았습니다. 상품명 한 토막만 넣거나(예: <code>플렌더</code>),
-          상품번호를 그대로 넣어 보세요.</p></div>`;
+          상품번호 · 상품코드(예: <code>P0000BCD</code>)를 넣어 보세요.</p></div>`;
     }
     return `${outside}<div class="tool-card"><div class="page-found-side">
         ${tile('주문 건수', `${num(total.orders)}건`, '같은 주문은 한 번만 셉니다')}
@@ -14296,7 +14298,7 @@ if (cafe24Result) {
     cafe24Result.innerHTML = `<div class="tool-head">
         <h2>카페24 결과 <small>자사몰 주문</small></h2>
         <p>${isCa ? '카페24 애널리틱스 \'광고 유입 상세 분석\'(기여기간 30일)과 같은 숫자를 고른 기간으로 더해 봅니다.'
-    : `상품명이나 상품번호를 넣으면 고른 기간의 주문 건수 · 판매 수량 · 매출 · 취소·반품을 셉니다.
+    : `상품명 · 상품번호 · 상품코드를 넣으면 고른 기간의 주문 건수 · 판매 수량 · 매출 · 취소·반품을 셉니다.
           비워 두면 기간 안의 모든 상품을 판매 수량 순으로 보여 줍니다.`}</p>
       </div>
 
@@ -14309,7 +14311,7 @@ if (cafe24Result) {
           ${isCa ? '' : `<div class="perf-search page-search">
             <i data-lucide="package-search"></i>
             <input type="search" data-cafe="q" value="${escapeHtml(query)}"
-              placeholder="상품명 또는 상품번호 (쉼표로 여러 개)" autocomplete="off">
+              placeholder="상품명 · 상품번호 · 상품코드 (쉼표로 여러 개)" autocomplete="off">
           </div>`}
           <label class="cafe24-date">시작<input type="date" data-cafe="since" value="${since}"></label>
           <label class="cafe24-date">종료<input type="date" data-cafe="until" value="${until}"></label>

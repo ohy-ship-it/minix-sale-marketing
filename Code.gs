@@ -3018,7 +3018,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-5';
+var META_MAKE_BUILD = '12/11-6';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12243,7 +12243,8 @@ function cafe24LookupRun_(payload, part) {
     var plainCode = squash(code);
     return words.some(function (one) {
       if (/^\d+$/.test(one) && one === String(number)) return true;   // 상품번호는 똑같아야
-      return plainName.indexOf(one) >= 0 || (plainCode && plainCode === one);
+      // 상품코드(P0000BCD)는 한 토막만 넣어도 걸린다 (12/11)
+      return plainName.indexOf(one) >= 0 || (plainCode && plainCode.indexOf(one) >= 0);
     });
   };
 
@@ -12288,7 +12289,8 @@ function cafe24LookupRun_(payload, part) {
 
     var key = number || name;
     if (!byProduct[key]) {
-      byProduct[key] = { number: number, name: name, orders: {}, qty: 0, amount: 0, cancels: {}, cancelQty: 0 };
+      byProduct[key] = { number: number, code: String(line[6] || '').trim(), name: name, orders: {}, qty: 0,
+        amount: 0, cancels: {}, cancelQty: 0 };
     }
     var product = byProduct[key];
 
@@ -12312,7 +12314,7 @@ function cafe24LookupRun_(payload, part) {
 
   var products = Object.keys(byProduct).map(function (key) {
     var one = byProduct[key];
-    return { number: one.number, name: one.name, orders: Object.keys(one.orders).length,
+    return { number: one.number, code: one.code, name: one.name, orders: Object.keys(one.orders).length,
       qty: one.qty, amount: one.amount, cancelOrders: Object.keys(one.cancels).length, cancelQty: one.cancelQty };
   }).sort(function (a, b) { return b.qty - a.qty || b.orders - a.orders; });
 
