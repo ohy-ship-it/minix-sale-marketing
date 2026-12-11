@@ -15,6 +15,7 @@ GFA 처럼 **애널리틱스 화면이 부르는 내부 API 를 로그인된 크
 사람이 한 번 로그인하면 이어서 돈다.
 
     py get_cafe24_utm.py                 최근 30일 (30일 기여라 지난 날짜 숫자도 바뀐다)
+                                         시트가 그보다 오래 비어 있으면 빈 날부터 (최대 120일)
     py get_cafe24_utm.py --push          + 시트 '카페24UTM30일' 탭에 적재 (그 날짜는 지우고 새로 쓴다)
     py get_cafe24_utm.py --since 2026-09-01 --until 2026-09-30 --push
 
@@ -60,10 +61,42 @@ fetch(arguments[0], { headers: { Authorization: 'Bearer ' + token, accept: 'appl
 """
 
 
+# 시트에 마지막으로 들어간 날짜를 읽는 주소 (링크 공유된 시트라 열쇠 없이 읽힌다).
+SHEET_ID = "1-IrBGbuQmcQ9Za1LCZKfV6XUaGIV5gtut5npHw0Gu_E"
+CA_SHEET = "카페24UTM30일"
+
+
+def last_loaded_day() -> str:
+    """'카페24UTM30일' 탭의 가장 늦은 날짜. 못 읽으면 빈 글자."""
+    import urllib.request
+    from urllib.parse import quote
+
+    url = (f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv"
+           f"&sheet={quote(CA_SHEET)}&tq={quote('select max(A)')}")
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            lines = response.read().decode("utf-8", "replace").strip().splitlines()
+        return lines[-1].strip('"')[:10] if len(lines) > 1 else ""
+    except Exception:
+        return ""
+
+
+def default_since(today: date) -> str:
+    """보통은 최근 30일. PC 가 꺼져 있었거나 로그인이 풀려 그보다 오래 비었으면
+    시트의 마지막 날짜 다음 날부터 — 빠진 날이 저절로 메워진다 (최대 120일)."""
+    since = today - timedelta(days=30)
+    last = last_loaded_day()
+    try:
+        gap = date.fromisoformat(last) + timedelta(days=1)
+    except ValueError:
+        return str(since)
+    return str(max(min(gap, since), today - timedelta(days=120)))
+
+
 def parse_args() -> argparse.Namespace:
     today = date.today()
     parser = argparse.ArgumentParser(description="카페24 애널리틱스 UTM(30일 기여) 숫자를 가져옵니다.")
-    parser.add_argument("--since", default=str(today - timedelta(days=30)), help="시작일 (YYYY-MM-DD)")
+    parser.add_argument("--since", default="", help="시작일 (YYYY-MM-DD). 없으면 최근 30일 · 빈 날이 있으면 그날부터")
     parser.add_argument("--until", default=str(today - timedelta(days=1)), help="종료일 (YYYY-MM-DD, 기본 어제)")
     parser.add_argument("--timeframe", default="30d", choices=("30d", "2h"), help="기여기간 (기본 30d)")
     parser.add_argument("--profile", default=default_profile(), help="로그인이 남아 있는 크롬 프로필")
@@ -75,7 +108,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--log", default="", help="한 줄 결과를 덧붙일 파일")
     parser.add_argument("--attach", type=int, default=9222,
                         help="띄워 둔 크롬(gfa_login.bat)에 붙을 포트. 0 이면 새로 띄운다")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not args.since:
+        args.since = default_since(today)
+    return args
+
+
+def close_alert(driver) -> str:
+    """관리자 세션이 끊기면 'Session이 종료되었거나…' 알림창이 뜬다. 떠 있으면 닫고 글을 돌려준다.
+    알림이 떠 있는 동안은 주소조차 못 읽어 스크립트가 죽으므로, 매번 먼저 치운다."""
+    try:
+        alert = driver.switch_to.alert
+        text = alert.text
+        alert.accept()
+        return text or "알림"
+    except Exception:
+        return ""
+
+
+def current_url(driver) -> str:
+    for _ in range(3):
+        try:
+            return driver.current_url
+        except Exception:
+            if not close_alert(driver):
+                raise
+    return driver.current_url
 
 
 def open_token(driver, login_wait: int):
@@ -83,16 +141,24 @@ def open_token(driver, login_wait: int):
     from selenium.webdriver.common.by import By
 
     driver.switch_to.new_window("tab")
-    driver.get(ADMIN_PAGE)
+    try:
+        driver.get(ADMIN_PAGE)
+    except Exception:
+        close_alert(driver)
     deadline = time.time() + login_wait
     told = False
     while time.time() < deadline:
         time.sleep(2)
-        if "cafe24analytics" not in driver.current_url:
+        if close_alert(driver):
+            if not told:
+                print("카페24 관리자 세션이 끊겼습니다 — 열린 크롬 창에서 로그인해 주세요.")
+                told = True
+            continue
+        if "cafe24analytics" not in current_url(driver):
             if not told:
                 print("카페24 관리자 로그인이 필요합니다 — 열린 크롬 창에서 로그인해 주세요.")
                 told = True
-            if "/disp/admin" in driver.current_url:      # 로그인 끝나고 대시보드로 갔으면 다시 메뉴로
+            if "/disp/admin" in current_url(driver):     # 로그인 끝나고 대시보드로 갔으면 다시 메뉴로
                 driver.get(ADMIN_PAGE)
             continue
         frames = [f for f in driver.find_elements(By.TAG_NAME, "iframe")
@@ -107,7 +173,7 @@ def open_token(driver, login_wait: int):
                 return
             time.sleep(1)
         driver.switch_to.default_content()
-    raise RuntimeError("애널리틱스 토큰을 받지 못했습니다 (로그인 · 메뉴 화면을 확인해 주세요)")
+    raise RuntimeError("카페24 관리자 로그인이 만료됐습니다 — 적재용 크롬 창에서 카페24 관리자에 로그인해 주세요")
 
 
 def api(driver, params: dict) -> dict:
@@ -212,10 +278,34 @@ def push_rows(endpoint: str, rows: list, days: list) -> None:
         print(f"  적재 {day} · {len(lines)}줄 (누적 {sent}/{len(rows)})")
 
 
+def ensure_tab(port: int) -> None:
+    """셀레니움이 띄워 둔 크롬에 붙다가 끝없이 멈추는 두 경우를 미리 치운다.
+      · 카페24 관리자 탭에 'Session이 종료되었거나…' 알림이 떠 있을 때 — 알림이 탭을 붙잡아
+        붙기 자체가 안 끝난다. 그래서 붙기 전에 카페24 탭은 닫는다 (로그인 쿠키는 남는다).
+      · 열린 탭이 하나도 없을 때 — 빈 탭을 하나 연다."""
+    import urllib.request
+
+    base = f"http://127.0.0.1:{port}/json"
+    try:
+        with urllib.request.urlopen(base + "/list", timeout=5) as response:
+            tabs = json.loads(response.read() or b"[]")
+        pages = [tab for tab in tabs if tab.get("type") == "page"]
+        for tab in pages:
+            if "cafe24" in (tab.get("url") or ""):
+                urllib.request.urlopen(f"{base}/close/{tab.get('id')}", timeout=5)
+        if all("cafe24" in (tab.get("url") or "") for tab in pages):
+            urllib.request.urlopen(urllib.request.Request(base + "/new?about:blank", method="PUT"), timeout=5)
+            time.sleep(1)
+    except Exception:
+        pass                                         # 크롬이 없으면 attach_driver 가 알아서 새로 띄운다
+
+
 def main() -> int:
     args = parse_args()
     days = day_list(args.since, args.until)
 
+    if args.attach:
+        ensure_tab(args.attach)
     driver = attach_driver(args.attach) if args.attach else None
     attached = driver is not None
     if not driver:
