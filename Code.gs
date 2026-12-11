@@ -3018,7 +3018,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-8';
+var META_MAKE_BUILD = '12/11-9';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12566,40 +12566,58 @@ function secretTrack_(payload) {
   }
 
   META_TOKEN_ACCOUNT = account.replace(/^act_/, '');
-  var ask = {
-    level: 'adset',
-    fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,reach,frequency,'
-      + 'inline_link_clicks,actions,catalog_segment_actions,action_values,catalog_segment_value',
-    time_range: JSON.stringify({ since: since, until: until }),
-    time_increment: 1,
-    limit: 500,
-    use_unified_attribution_setting: 'true', action_attribution_windows: META_WINDOWS.join(',')
-  };
-  if (campaignWord) {
-    ask.filtering = JSON.stringify([{ field: 'campaign.name', operator: 'CONTAIN', value: campaignWord }]);
-  }
+  var took = {};
+  var clock = Date.now();
+  var lap = function (name) { took[name] = Date.now() - clock; clock = Date.now(); };
   var squash = function (text) { return String(text || '').toLowerCase().replace(/\s+/g, ''); };
-  /* 100일을 한 번에 날짜별로 물으면 메타가 '예기치 않은 오류' 를 돌려준다 (12/11).
-     그래서 31일씩 끊어 묻고, 한 토막이 넘어지면 한 번 더 묻는다. */
-  var raw = [];
-  for (var from = since; from <= until;) {
-    var stop = Utilities.formatDate(new Date(Date.parse(from + 'T12:00:00+09:00') + 30 * 86400000),
-      'Asia/Seoul', 'yyyy-MM-dd');
-    if (stop > until) stop = until;
-    ask.time_range = JSON.stringify({ since: from, until: stop });
-    var part;
-    try { part = graphAll_('/' + account + '/insights', ask, 20); }
-    catch (error) { Utilities.sleep(2000); part = graphAll_('/' + account + '/insights', ask, 20); }
-    raw = raw.concat(part);
-    from = Utilities.formatDate(new Date(Date.parse(stop + 'T12:00:00+09:00') + 86400000),
-      'Asia/Seoul', 'yyyy-MM-dd');
-  }
-  var rows = raw.filter(function (row) {
-    // 거르기를 못 알아들었을 때를 대비해 캠페인 이름도 여기서 한 번 더 본다
-    if (campaignWord && squash(row.campaign_name).indexOf(squash(campaignWord)) < 0) return false;
+
+  /* 12/11 속도 — 예전에는 계정 전체를 날짜별로 31일씩 차례로 물어 2분이 넘었다.
+     ① 기간 합계(날짜 쪼개기 없이) 한 번으로 광고세트만 찾고
+     ② 걸린 광고세트마다 날짜별 숫자 · 광고명을 **한꺼번에**(fetchAll) 묻는다. */
+  var found = graphAll_('/' + account + '/insights', {
+    level: 'adset', fields: 'adset_id,adset_name,campaign_name', limit: 500,
+    time_range: JSON.stringify({ since: since, until: until }),
+    filtering: campaignWord
+      ? JSON.stringify([{ field: 'campaign.name', operator: 'CONTAIN', value: campaignWord }]) : ''
+  }, 10);
+  var ids = [];
+  found.forEach(function (row) {
+    if (campaignWord && squash(row.campaign_name).indexOf(squash(campaignWord)) < 0) return;
     var name = squash(row.adset_name);
-    return !adsetWords.length || adsetWords.some(function (one) { return name.indexOf(one) >= 0; });
+    if (adsetWords.length && !adsetWords.some(function (one) { return name.indexOf(one) >= 0; })) return;
+    var id = String(row.adset_id || '');
+    if (id && ids.indexOf(id) < 0) ids.push(id);
   });
+  lap('find');
+
+  var fields = 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,reach,frequency,'
+    + 'inline_link_clicks,actions,catalog_segment_actions,action_values,catalog_segment_value';
+  var daily = function (id) {
+    return { fields: fields, time_range: JSON.stringify({ since: since, until: until }), time_increment: 1,
+      limit: 500, use_unified_attribution_setting: 'true', action_attribution_windows: META_WINDOWS.join(',') };
+  };
+  var jobs = [];
+  ids.forEach(function (id) {
+    jobs.push({ key: 'd' + id, path: '/' + id + '/insights', params: daily(id) });
+    jobs.push({ key: 'a' + id, path: '/' + id + '/ads', params: { fields: 'name', limit: 500 } });
+  });
+  var got = graphMany_(jobs);
+  var rows = [];
+  var adNames = {};
+  ids.forEach(function (id) {
+    var body = got['d' + id];
+    var part = (body && body.data && !(body.paging && body.paging.next)) ? body.data
+      : graphAll_('/' + id + '/insights', daily(id), 20);   // 못 받았거나 쪽이 더 있으면 제대로 다시
+    rows = rows.concat(part);
+    var ads = got['a' + id];
+    var list = (ads && ads.data && !(ads.paging && ads.paging.next)) ? ads.data
+      : graphAll_('/' + id + '/ads', { fields: 'name', limit: 500 }, 10);
+    list.forEach(function (one) {
+      var name = String(one.name || '').trim().toLowerCase();
+      if (name) adNames[name] = true;
+    });
+  });
+  lap('meta');
 
   var days = rows.map(function (row) {
     var one = metrics_(row, {
@@ -12613,56 +12631,59 @@ function secretTrack_(payload) {
     return one;
   }).sort(function (a, b) { return a.day < b.day ? -1 : (a.day > b.day ? 1 : 0); });
 
-  var cafe = secretCafe24Days_(since, until, product);
+  var book = SpreadsheetApp.openById(SHEET_ID);
+  var cafe = secretCafe24Days_(since, until, product, book);
+  lap('cafe24');
   // 카페24 애널리틱스 유입수 — 이 광고세트들의 광고명이 utm_content 인 줄만 (12/11)
   try {
-    cafe.inflow = secretInflow_(account, days, since, until);
+    cafe.inflow = secretInflow_(adNames, since, until, book);
   } catch (error) {
     cafe.inflow = { days: [], ads: 0, error: String((error && error.message) || error) };
   }
+  lap('inflow');
   var result = { ok: true, account: account, since: since, until: until,
     campaignWord: campaignWord, adsetWords: adsetWords, product: product,
-    meta: days, cafe24: cafe, fetchedAt: new Date().toISOString() };
-  cachePut_(cache, key, JSON.stringify(result), days.length ? 600 : 30);
+    meta: days, cafe24: cafe, took: took, fetchedAt: new Date().toISOString() };
+  cachePut_(cache, key, JSON.stringify(result), days.length ? 1800 : 30);
   return result;
 }
 
 /* 카페24 애널리틱스(카페24UTM30일 탭)의 유입수를 날짜별로 센다 (12/11).
-   메타 광고 링크의 utm_content 는 광고명이다. 그래서 고른 광고세트의 광고명을 메타에서 받아
-   그 이름이 콘텐츠 칸과 똑같은 줄만 더한다 (대소문자 · 앞뒤 띄어쓰기는 무시).
-   함께 오는 구매건수 · 매출액은 애널리틱스가 30일 기여로 센 값이다. */
-function secretInflow_(account, days, since, until) {
-  var out = { days: [], ads: 0, lastRun: cafe24Prop_('CAFE24_CA_LAST_RUN'), dataSince: '', dataUntil: '' };
-  var ids = [];
-  days.forEach(function (row) { if (row.adsetId && ids.indexOf(row.adsetId) < 0) ids.push(row.adsetId); });
-  if (!ids.length) return out;
-  var names = {};
-  for (var at = 0; at < ids.length; at += 20) {
-    graphAll_('/' + account + '/insights', {
-      level: 'ad', fields: 'ad_name,adset_id', limit: 500,
-      time_range: JSON.stringify({ since: since, until: until }),
-      filtering: JSON.stringify([{ field: 'adset.id', operator: 'IN', value: ids.slice(at, at + 20) }])
-    }, 10).forEach(function (row) {
-      var name = String(row.ad_name || '').trim().toLowerCase();
-      if (name) names[name] = true;
-    });
-  }
-  out.ads = Object.keys(names).length;
-  var sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(CAFE24_CA_SHEET);
+   메타 광고 링크의 utm_content 는 광고명이다. 그래서 고른 광고세트의 광고명(adNames)과
+   콘텐츠 칸이 똑같은 줄만 더한다 (대소문자 · 앞뒤 띄어쓰기는 무시).
+   함께 오는 구매건수 · 매출액은 애널리틱스가 30일 기여로 센 값이다.
+   탭이 5만 줄이 넘어 **쓰는 칸만** 따로 읽는다 (11칸을 통째로 읽으면 20초 걸렸다). */
+function secretInflow_(adNames, since, until, book) {
+  var out = { days: [], ads: Object.keys(adNames).length, lastRun: cafe24Prop_('CAFE24_CA_LAST_RUN'),
+    dataSince: '', dataUntil: '' };
+  var sheet = (book || SpreadsheetApp.openById(SHEET_ID)).getSheetByName(CAFE24_CA_SHEET);
   if (!out.ads || !sheet || sheet.getLastRow() < 2) return out;
   var span = cafe24Span_(sheet, since, until);
   out.dataSince = span.dataSince;
   out.dataUntil = span.dataUntil;
   if (span.first < 0) return out;
+  var top = span.first + 2;
+  var count = span.last - span.first + 1;
+  var content = sheet.getRange(top, 6, count, 1).getValues();
+  var hits = [];
+  content.forEach(function (line, i) {
+    if (adNames[String(line[0] || '').trim().toLowerCase()]) hits.push(i);
+  });
+  if (!hits.length) return out;
+  // 걸린 줄이 있는 구간만 날짜 · 매출 · 구매 · 유입 칸을 읽는다
+  var lo = hits[0];
+  var hi = hits[hits.length - 1];
+  var dates = sheet.getRange(top + lo, 1, hi - lo + 1, 1).getValues();
+  var nums = sheet.getRange(top + lo, 8, hi - lo + 1, 4).getValues();   // 매출액 · 배송비 · 구매건수 · 유입수
   var byDay = {};
-  sheet.getRange(span.first + 2, 1, span.last - span.first + 1, 11).getValues().forEach(function (line) {
-    var day = naverDay_(line[0]);
+  hits.forEach(function (i) {
+    var at = i - lo;
+    var day = naverDay_(dates[at][0]);
     if (!day || day < since || day > until) return;
-    if (!names[String(line[5] || '').trim().toLowerCase()]) return;
     if (!byDay[day]) byDay[day] = { day: day, inflow: 0, caOrders: 0, caAmount: 0 };
-    byDay[day].inflow += Number(line[10]) || 0;
-    byDay[day].caOrders += Number(line[9]) || 0;
-    byDay[day].caAmount += Number(line[7]) || 0;
+    byDay[day].inflow += Number(nums[at][3]) || 0;
+    byDay[day].caOrders += Number(nums[at][2]) || 0;
+    byDay[day].caAmount += Number(nums[at][0]) || 0;
   });
   out.days = Object.keys(byDay).sort().map(function (day) { return byDay[day]; });
   return out;
@@ -12670,11 +12691,11 @@ function secretInflow_(account, days, since, until) {
 
 // 카페24주문 탭 — 상품명 · 상품코드에 product 가 든 주문(또는 상품번호가 같은 주문)을 날짜별로 센다.
 // 쉼표로 여러 말을 넣을 수 있다. 찾는 법 · 세는 법은 카페24 결과(cafe24LookupRun_)와 같다 (12/11).
-function secretCafe24Days_(since, until, product) {
+function secretCafe24Days_(since, until, product, book) {
   var out = { days: [], lastRun: cafe24Prop_('CAFE24_LAST_RUN'), dataSince: '', dataUntil: '', notice: '' };
   var squash = function (text) { return String(text || '').toLowerCase().replace(/\s+/g, ''); };
   var words = String(product || '').split(',').map(squash).filter(function (one) { return !!one; });
-  var sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(CAFE24_ORDER_SHEET);
+  var sheet = (book || SpreadsheetApp.openById(SHEET_ID)).getSheetByName(CAFE24_ORDER_SHEET);
   if (!sheet || sheet.getLastRow() < 2) {
     out.notice = '카페24주문 탭이 아직 없습니다.';
     return out;

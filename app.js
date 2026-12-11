@@ -22203,6 +22203,7 @@ if (personalLjm) {
   const blank = (value, format) => (value === null ? dash : format(value));
   const ACCOUNT = 'act_370223898721955';
   const STORE = 'minix-ljm-track-v1';
+  const LAST = 'minix-ljm-last-v1';   // 마지막으로 받은 결과 (다시 열 때 바로 그린다)
   const today = () => perfYmd(new Date());
   const kept = (() => { try { return JSON.parse(window.localStorage.getItem(STORE) || '{}') || {}; } catch (ignore) { return {}; } })();
   let since = kept.since || '2026-09-01';
@@ -22565,12 +22566,12 @@ if (personalLjm) {
 
   const body = () => {
     if (status === 'error') return `<div class="tool-card perf-error"><b>불러오지 못했습니다.</b><p>${escape(error)}</p></div>`;
-    if (!data) return '<div class="tool-card perf-loading">불러오는 중… (처음은 20초쯤 걸립니다)</div>';
+    if (!data) return '<div class="tool-card perf-loading">불러오는 중…</div>';
     const rows = periods();
     return `<div class="tool-card er-detail">
-      ${status === 'loading' ? '<p class="perf-note">새로 받는 중…</p>' : ''}
+      ${status === 'loading' ? `<p class="perf-note">${data.stale ? '지난번 받은 값을 먼저 보여 드립니다 — 새 값을 받는 중…' : '새로 받는 중…'}</p>` : ''}
       ${data.cafe24 && data.cafe24.notice ? `<p class="perf-warn">${escape(data.cafe24.notice)}</p>` : ''}
-      <h5 class="er-h">종합결과 <small>${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값 (10분)' : ''}</small></h5>
+      <h5 class="er-h">종합결과 <small>${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값 (30분)' : ''}</small></h5>
       ${wholeBox()}
       <h5 class="er-h">기간별 추이
         <span class="perf-chips" style="margin-left:8px">${[['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
@@ -22600,9 +22601,17 @@ if (personalLjm) {
     status = 'loading';
     render();
     const want = `${since}|${until}|${product}`;
+    // 지난번 받은 값이 이 브라우저에 있으면 먼저 그려 두고, 새 값은 뒤에서 받는다 (12/11 속도)
+    if (!data) {
+      try {
+        const last = JSON.parse(window.localStorage.getItem(LAST) || 'null');
+        if (last && last.want === want && last.data) { data = last.data; data.stale = true; render(); }
+      } catch (ignore) { /* 거들기다 */ }
+    }
     askSheet({ action: 'secretTrack', account: ACCOUNT, since, until, product, refresh: Boolean(refresh) })
       .then((got) => {
         if (want !== `${since}|${until}|${product}`) return;
+        try { window.localStorage.setItem(LAST, JSON.stringify({ want, data: got })); } catch (ignore) { /* 너무 크면 안 담는다 */ }
         data = got;
         status = 'ready';
         error = '';
