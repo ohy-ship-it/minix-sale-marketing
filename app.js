@@ -22331,22 +22331,26 @@ if (personalLjm) {
   const statBox = (label, value, hint) => `<span class="bg-stat">
     <small>${escape(label)}</small><b>${value}</b>${hint ? `<em>${hint}</em>` : ''}</span>`;
 
+  /* 종합결과 (12/11 요청 차례):
+       광고비 · 메타 구매전환값 · 메타 구매수 · 메타 ROAS · 메타 CPS · 메타 CVR
+       카페24 매출 · 카페24 구매수 · 카페24 ROAS · 카페24 CPS · 카페24 CVR
+     카페24 구매수 = 정상 주문 건수. CVR 분모는 둘 다 메타 링크클릭이다 (카페24 는 상품별 방문수가 없다). */
   const wholeBox = () => {
     const s = total();
     return `<div class="bg-stats er-hero">
       ${statBox('광고비', won(s.spend), `광고세트 ${num(adsets().length)}개`)}
-      ${statBox('노출', num(s.impressions), '')}
-      ${statBox('링크클릭', num(s.linkClicks), `CTR ${blank(perfRatio(s.linkClicks, s.impressions), perfPercent)}`)}
-      ${statBox('CPC', blank(perfRatio(s.spend, s.linkClicks), won), '광고비 ÷ 링크클릭')}
-      ${statBox('메타 구매', num(s.purchase), `CPS ${blank(perfRatio(s.spend, s.purchase), won)}`)}
-      ${statBox('메타 ROAS', blank(perfRatio(s.revenue, s.spend), perfRoas), `메타 매출 ${won(s.revenue)}`)}
+      ${statBox('메타 구매전환값', won(s.revenue), '메타가 센 구매 매출')}
+      ${statBox('메타 구매수', num(s.purchase), '')}
+      ${statBox('메타 ROAS', blank(perfRatio(s.revenue, s.spend), perfRoas), '구매전환값 ÷ 광고비')}
+      ${statBox('메타 CPS', blank(perfRatio(s.spend, s.purchase), won), '광고비 ÷ 메타 구매수')}
+      ${statBox('메타 CVR', blank(perfRatio(s.purchase, s.linkClicks), perfPercent), `구매수 ÷ 링크클릭 ${num(s.linkClicks)}`)}
     </div>
     <div class="bg-stats er-hero" style="margin-top:8px">
-      ${statBox('카페24 주문', num(s.orders), `'${escape(data.product || '')}' 상품 · 정상 주문`)}
-      ${statBox('카페24 판매수량', num(s.qty), s.cancelQty ? `취소·반품 ${num(s.cancelQty)}개 따로` : '')}
-      ${statBox('카페24 매출', won(s.amount), '판매가 × 수량 (할인 전)')}
-      ${statBox('자사몰 ROAS', blank(perfRatio(s.amount, s.spend), perfRoas), '카페24 매출 ÷ 광고비')}
-      ${statBox('광고비 ÷ 판매수량', blank(perfRatio(s.spend, s.qty), won), '한 대 파는 데 든 광고비')}
+      ${statBox('카페24 매출', won(s.amount), `'${escape(data.product || '')}' 상품 · 판매가 × 수량`)}
+      ${statBox('카페24 구매수', num(s.orders), `정상 주문 · ${num(s.qty)}개${s.cancelOrders ? ` · 취소·반품 ${num(s.cancelOrders)}건 따로` : ''}`)}
+      ${statBox('카페24 ROAS', blank(perfRatio(s.amount, s.spend), perfRoas), '카페24 매출 ÷ 광고비')}
+      ${statBox('카페24 CPS', blank(perfRatio(s.spend, s.orders), won), '광고비 ÷ 카페24 구매수')}
+      ${statBox('카페24 CVR', blank(perfRatio(s.orders, s.linkClicks), perfPercent), '카페24 구매수 ÷ 메타 링크클릭')}
     </div>`;
   };
 
