@@ -1775,6 +1775,10 @@ const VIEWS = {
   '페이지 결과': { section: '#page-performance', hash: '#page-result' },
   '월별 예산': { section: '#budget-plan', hash: '#budget' },
   'KOL라이브': { section: '#kol-live', hash: '#kol' },
+  // 개인프로젝트 — 아직 빈 화면이다 (12/11)
+  '이정민': { section: '#personal-ljm', hash: '#project-ljm' },
+  '김서영': { section: '#personal-ksy', hash: '#project-ksy' },
+  '김진빈': { section: '#personal-kjb', hash: '#project-kjb' },
 };
 const DASHBOARD_PARTS = ['.content-tabs', '.target-section', '.channel-section', '.notes-section'];
 
