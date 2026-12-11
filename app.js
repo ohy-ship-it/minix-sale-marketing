@@ -22415,7 +22415,7 @@ if (personalLjm) {
     const band = fit ? (960 - left * 2) / rows.length : 76;
     const width = fit ? 960 : Math.max(960, left * 2 + band * rows.length);
     // 막대 위에 값을 짧게 적는다 (12/11) — 월별처럼 값이 비슷하면 높이만으로는 차이가 안 보여서
-    const label = fit && rows.length <= DAY_PAGE;
+    const label = fit && unit === 'month';
     const top = label ? 54 : 40;
     const short = (v) => (v >= 1e8 ? `${(v / 1e8).toFixed(1)}억` : v >= 1e4 ? `${Math.round(v / 1e4).toLocaleString('ko-KR')}만` : Math.round(v).toLocaleString('ko-KR'));
     const plot = 160;
@@ -22446,9 +22446,9 @@ if (personalLjm) {
         ${vizText(mid, 29, `CPS ${cps === null ? '—' : won(cps)}`, { size: 9 * big })}
         ${vizText(mid, top + plot + 16, fit ? row.name : row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 * big })}</g>`;
     }).join('');
-    return `<div class="viz-card">
-      <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대에 마우스를 올리면 값이 보입니다</small></h4>
-      <div class="ljm-legend">${SERIES.map((one) => `<span><i style="background:${one.color}"></i>${escape(one.name)}</span>`).join('')}<span class="tool-blank">판매수 = 카페24 구매수</span></div>
+    return `<div class="ljm-chart">
+      <div class="ljm-legend">${SERIES.map((one) => `<span><i style="background:${one.color}"></i>${escape(one.name)}</span>`).join('')}
+        <span class="ljm-legend-note" title="막대 높이는 지표마다 기간 중 최대값을 꼭대기로 맞춥니다 · 판매수 = 카페24 구매수 · 막대에 마우스를 올리면 값이 보입니다">위 숫자 = 카페24 ROAS · CPS</span></div>
       ${paged ? `<div class="ljm-pager">
         <button type="button" class="ljm-arrow" data-ljm="dayPrev" aria-label="이전"${at <= 0 ? ' disabled' : ''}><i data-lucide="chevron-left"></i></button>
         <svg class="viz" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이">
@@ -22496,10 +22496,7 @@ if (personalLjm) {
   const periodTable = () => {
     const s = total();
     const groups = tableGroups();
-    return `<div class="perf-filter" style="margin:4px 0">
-        <span class="perf-note">줄 앞 화살표를 누르면 그 ${unit === 'week' ? '주' : '달'}의 일자별 숫자가 나옵니다.</span>
-      </div>
-      <div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
+    return `<div class="tool-table-wrap ljm-gap"><table class="tool-table er-split ljm-table">
       <thead><tr><th>${unit === 'week' ? '주' : '월'}</th>
         ${METRICS.map((one) => `<th class="perf-num">${escape(one.name)}</th>`).join('')}</tr></thead>
       <tbody>
@@ -22537,8 +22534,7 @@ if (personalLjm) {
           ${open ? `<tr class="ljm-adcard"><td colspan="${span}"><div class="creative-grid">${adCard(ad, 'set')}${det.id === String(ad.id) && det.where === 'set' ? detPanel(ad) : ''}</div></td></tr>` : ''}`;
       }).join('');
     };
-    return `<p class="perf-note">광고세트 줄을 누르면 그 안의 소재가, 소재 줄을 누르면 발행 소재 카드가 나옵니다.</p>
-      <div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
+    return `<div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
       <thead><tr><th>광고세트</th><th>집행일</th>${META_ONLY.map((one) => `<th class="perf-num">${escape(one.name)}</th>`).join('')}</tr></thead>
       <tbody>${list.map((row) => {
     const open = Boolean(openSets[row.id]);
@@ -22709,22 +22705,26 @@ if (personalLjm) {
   const adsKey = () => `${since}|${until}|${adsets().map((one) => one.id).join(',')}`;
   const adsBlock = () => {
     if (ads.status === 'idle' || ads.key !== adsKey()) {
-      return `<p class="perf-note"><button type="button" class="tool-copy-all" data-ljm="ads"><i data-lucide="images"></i>소재 불러오기</button>
-        위 광고세트 ${num(adsets().length)}개의 소재를 메타에 물어봅니다 (10~30초).</p>`;
+      return `<div class="ljm-empty"><button type="button" class="tool-copy-all" data-ljm="ads"><i data-lucide="images"></i>소재 불러오기</button>
+        <span>광고세트 ${num(adsets().length)}개의 소재를 메타에 물어봅니다 (10~30초)</span></div>`;
     }
-    if (ads.status === 'loading') return '<div class="tool-card perf-loading">소재를 불러오는 중…</div>';
-    if (ads.status === 'error') return `<div class="tool-card perf-error"><b>소재를 불러오지 못했습니다.</b><p>${escape(ads.error)}</p></div>`;
-    if (!ads.rows.length) return '<p class="tool-empty">이 기간에 집행된 소재가 없습니다.</p>';
-    return `<div class="perf-filter">
-        <span class="perf-count">소재 ${num(ads.rows.length)}개</span>
-        <label class="perf-sort">정렬
-          <select data-ljm="adSort">${AD_SORTS.map(([key, name]) => `<option value="${key}"${key === adSort ? ' selected' : ''}>${name}</option>`).join('')}</select>
-        </label>
-        <button type="button" class="tool-copy-all" data-ljm="adsRedo"><i data-lucide="refresh-cw"></i>다시 묻기</button>
-      </div>
-      <div class="creative-grid">${sortedAds().map((row) => adCard(row, 'grid')
+    if (ads.status === 'loading') return '<div class="ljm-empty">소재를 불러오는 중…</div>';
+    if (ads.status === 'error') return `<div class="perf-error"><b>소재를 불러오지 못했습니다.</b><p>${escape(ads.error)}</p></div>`;
+    if (!ads.rows.length) return '<div class="ljm-empty">이 기간에 집행된 소재가 없습니다.</div>';
+    return `<div class="creative-grid">${sortedAds().map((row) => adCard(row, 'grid')
     + (det.id === String(row.id) && det.where === 'grid' ? detPanel(row) : '')).join('')}</div>`;
   };
+
+  const adsTools = () => (ads.status === 'ready' && ads.key === adsKey() && ads.rows.length
+    ? `<span class="perf-count">${num(ads.rows.length)}개</span>
+      <label class="perf-sort">정렬
+        <select data-ljm="adSort">${AD_SORTS.map(([key, name]) => `<option value="${key}"${key === adSort ? ' selected' : ''}>${name}</option>`).join('')}</select></label>
+      <button type="button" class="ljm-icon" data-ljm="adsRedo" title="다시 묻기"><i data-lucide="refresh-cw"></i></button>` : '');
+
+  // 섹션 머리 — 제목 · 한 줄 부제 · 오른쪽 도구 (12/11 정리)
+  const sec = (title, sub, tools, inner) => `<section class="tool-card ljm-sec">
+      <header><h3>${title}${sub ? `<small>${sub}</small>` : ''}</h3>${tools ? `<div class="ljm-tools">${tools}</div>` : ''}</header>
+      ${inner}</section>`;
 
   // 오른쪽에 카페24 상품 · 그 밑에 시작 · 끝 일자 (12/11)
   const controls = () => `<div class="tool-card"><div class="ljm-controls">
@@ -22744,30 +22744,22 @@ if (personalLjm) {
         </span>
       </div>
     </div>
-    <p class="perf-note">미닉스 메타 계정 · 캠페인 이름에 <b>플렌더</b> · 광고세트 이름에 <b>비밀특가</b> 또는 <b>secret</b> 이 든 광고세트만 셉니다.
-      카페24 숫자는 광고 귀속이 아니라 <b>그 상품의 자사몰 주문 전체</b>입니다 (마지막 적재 ${escape(data && data.cafe24 && data.cafe24.lastRun
-    ? new Date(data.cafe24.lastRun).toLocaleString('ko-KR') : '—')}).</p>
+    <p class="perf-note ljm-scope" title="미닉스 메타 계정 · 캠페인 이름에 플렌더 · 광고세트 이름에 비밀특가 또는 secret 이 든 광고세트만 셉니다. 카페24 숫자는 광고 귀속이 아니라 그 상품의 자사몰 주문 전체입니다.">메타 플렌더 · 비밀특가/secret 광고세트 · 카페24는 그 상품 자사몰 주문 전체 · 적재 ${escape(data && data.cafe24 && data.cafe24.lastRun
+    ? new Date(data.cafe24.lastRun).toLocaleString('ko-KR') : '—')}</p>
   </div>`;
 
   const body = () => {
     if (status === 'error') return `<div class="tool-card perf-error"><b>불러오지 못했습니다.</b><p>${escape(error)}</p></div>`;
     if (!data) return '<div class="tool-card perf-loading">불러오는 중…</div>';
     const rows = periods();
-    return `<div class="tool-card er-detail">
-      ${status === 'loading' ? `<p class="perf-note">${data.stale ? '지난번 받은 값을 먼저 보여 드립니다 — 새 값을 받는 중…' : '새로 받는 중…'}</p>` : ''}
+    const units = `<span class="perf-chips">${[['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
+      `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span>`;
+    return `${status === 'loading' ? `<p class="perf-note ljm-busy">${data.stale ? '지난번 받은 값을 먼저 보여 드립니다 — 새 값을 받는 중…' : '새로 받는 중…'}</p>` : ''}
       ${data.cafe24 && data.cafe24.notice ? `<p class="perf-warn">${escape(data.cafe24.notice)}</p>` : ''}
-      <h5 class="er-h">종합결과 <small>${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값 (30분)' : ''}</small></h5>
-      ${wholeBox()}
-      <h5 class="er-h">기간별 추이
-        <span class="perf-chips" style="margin-left:8px">${[['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
-    `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span></h5>
-      ${chart(rows)}
-      ${periodTable()}
-      <h5 class="er-h">광고세트별 <small>메타 숫자만 · 광고비 큰 차례</small></h5>
-      ${adsetTable()}
-      <h5 class="er-h">발행 소재 <small>소재별 결과와 같은 카드 · 위 기간 · 위 광고세트</small></h5>
-      ${adsBlock()}
-    </div>`;
+      ${sec('종합결과', `${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값' : ''}`, '', wholeBox())}
+      ${sec('기간별 추이', `줄을 누르면 그 ${unit === 'week' ? '주' : '달'}의 일자별 숫자`, units, chart(rows) + periodTable())}
+      ${sec('광고세트별', '메타 숫자 · 줄을 누르면 소재 → 소재를 누르면 카드', '', adsetTable())}
+      ${sec('발행 소재', '위 기간 · 위 광고세트', adsTools(), adsBlock())}`;
   };
 
   const render = () => {

@@ -2369,3 +2369,19 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-thumb{width:30px;height:30px;object-fit:cover;border-radius:4px;vertical-align:middle;margin:0 6px 0 2px}
 .ljm-adcard>td{background:#f8fafc;padding:12px 14px}
 .ljm-adcard .creative-grid{margin:0}
+/* 이정민 — 화면 정리 (12/11): 섹션마다 카드 하나 · 머리에 제목/부제/도구 */
+.ljm-sec{padding:14px 16px 16px;white-space:normal}
+.ljm-sec>header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.ljm-sec>header h3{margin:0;font:700 14px 'Noto Sans KR',sans-serif;color:#37352f}
+.ljm-sec>header h3 small{margin-left:8px;font-weight:400;font-size:11.5px;color:#a5a49f}
+.ljm-tools{display:flex;align-items:center;gap:8px}
+.ljm-tools .perf-sort{margin:0}
+.ljm-icon{width:30px;height:30px;border-radius:8px;border:1px solid var(--line,#e5e7eb);background:#fff;display:grid;place-items:center;cursor:pointer;color:#6b6a65}
+.ljm-icon:hover{background:#f3f4f6}
+.ljm-icon svg{width:15px;height:15px}
+.ljm-legend{justify-content:flex-start}
+.ljm-legend-note{margin-left:auto;font-size:11px;color:#a5a49f;cursor:help}
+.ljm-gap{margin-top:14px}
+.ljm-empty{display:flex;align-items:center;gap:10px;padding:18px;border:1px dashed var(--line,#e5e7eb);border-radius:10px;color:#8c8c85;font-size:12px;justify-content:center}
+.ljm-busy{margin:0 0 8px}
+.ljm-scope{margin-top:8px;text-align:right;cursor:help}
