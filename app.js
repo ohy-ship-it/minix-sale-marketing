@@ -14074,6 +14074,10 @@ if (cafe24Result) {
   let utmOpen = false;     // 주문별 목록을 펼쳐 두었나 (다시 그려도 그대로 두려고)
   let caAd = '';           // 애널리틱스 30일 표 — 채널
   let caContent = '';      // 애널리틱스 30일 표 — 세부항목에 들어 있는 글자
+  /* 어느 쪽을 보나 — 'order' 주문서 취합(카페24주문 탭 · 2시간 UTM) · 'ca' 애널리틱스(30일 기여).
+     두 숫자는 세는 법이 달라(취소 포함 여부 · 기여기간 · 상품 구분) 한 화면에 섞여 있으면
+     어느 숫자를 봐야 할지 헷갈렸다. 그래서 탭으로 나눈다. 고른 탭은 기억한다. */
+  let view = window.localStorage.getItem('minix-cafe24-view') === 'ca' ? 'ca' : 'order';
 
   /* 같은 광고매체가 이름만 달리 들어오는 것을 하나로 합친다.
      카페24 는 utm_source 를 적힌 그대로 주고, 애널리틱스에 등록한 매체는 그 이름(페이스북)으로 준다.
@@ -14339,7 +14343,7 @@ if (cafe24Result) {
     const ca = found && found.ca;
     if (!ca) return '';
     if (!ca.loaded) {
-      return `<p class="perf-warn">애널리틱스 30일 기여 숫자가 아직 안 쌓였습니다 — PC 에서 <code>py get_cafe24_utm.py --push</code> 를 돌려 주세요.</p>`;
+      return `<p class="perf-warn">애널리틱스 30일 기여 숫자가 아직 안 쌓였습니다 — 적재 PC 에서 <b>카페24적재.bat</b> 을 돌려 주세요.</p>`;
     }
     const all = caMerged();
     const chans = {};
@@ -14406,6 +14410,8 @@ if (cafe24Result) {
     if (state === 'error') return `<p class="perf-warn">${escapeHtml(error)}</p>`;
     if (state !== 'ready' || !found) return '';
     if (found.notice) return `<p class="perf-warn">${escapeHtml(found.notice)}</p>`;
+    // 애널리틱스 쪽은 상품을 모르므로 상품 검색 결과와 상관없이 그 표만 보인다
+    if (view === 'ca') return caTable();
     const total = found.total;
     const outside = found.dataSince && (since < found.dataSince || until > found.dataUntil)
       ? `<p class="perf-warn">시트에는 <b>${escapeHtml(found.dataSince)} ~ ${escapeHtml(found.dataUntil)}</b> 주문만 쌓여 있습니다.
@@ -14424,25 +14430,33 @@ if (cafe24Result) {
       ${productTable()}
       ${ordersCard()}
       ${utmTable()}
-      ${caTable()}
       ${dayTable()}`;
   };
 
+  const VIEWS = [['order', '주문서 기준', '카페24 주문을 취합 · 취소·반품 빼고 · 상품별 · UTM 은 기여기간 2시간'],
+    ['ca', '애널리틱스 기준', '카페24 애널리틱스 화면과 같은 숫자 · 기여기간 30일 · 취소 포함 · 상품 구분 없음']];
+
   const render = () => {
     const busy = state === 'loading';
+    const isCa = view === 'ca';
     cafe24Result.innerHTML = `<div class="tool-head">
         <h2>카페24 결과 <small>자사몰 주문</small></h2>
-        <p>상품명이나 상품번호를 넣으면 고른 기간의 주문 건수 · 판매 수량을 셉니다.
-          비워 두면 기간 안의 모든 상품을 판매 수량 순으로 보여 줍니다.</p>
+        <p>${isCa ? '카페24 애널리틱스 \'광고 유입 상세 분석\'(기여기간 30일)과 같은 숫자를 고른 기간으로 더해 봅니다.'
+    : `상품명이나 상품번호를 넣으면 고른 기간의 주문 건수 · 판매 수량을 셉니다.
+          비워 두면 기간 안의 모든 상품을 판매 수량 순으로 보여 줍니다.`}</p>
       </div>
+
+      <div class="perf-tabs">${VIEWS.map(([key, name, hint]) => `<button type="button"
+        class="perf-tab${view === key ? ' is-on' : ''}" data-cafe="view" data-view-key="${key}"
+        title="${hint}">${name}</button>`).join('')}</div>
 
       <div class="tool-card">
         <div class="perf-filter">
-          <div class="perf-search page-search">
+          ${isCa ? '' : `<div class="perf-search page-search">
             <i data-lucide="package-search"></i>
             <input type="search" data-cafe="q" value="${escapeHtml(query)}"
               placeholder="상품명 또는 상품번호 (쉼표로 여러 개)" autocomplete="off">
-          </div>
+          </div>`}
           <label class="cafe24-date">시작<input type="date" data-cafe="since" value="${since}"></label>
           <label class="cafe24-date">종료<input type="date" data-cafe="until" value="${until}"></label>
           <button type="button" class="tool-add" data-cafe="go"${busy ? ' disabled' : ''}>
@@ -14457,10 +14471,11 @@ if (cafe24Result) {
               data-cafe="range" data-range="${key}"${busy ? ' disabled' : ''}>${name}</button>`;
   }).join('')}</span>
         </div>
-        <p class="perf-note">
-          ${found && found.lastRun ? `마지막 적재 <b>${escapeHtml(found.lastRun.slice(0, 16))}</b> · ` : ''}
+        <p class="perf-note">${isCa ? `${VIEWS[1][2]}
+          ${found && found.ca && found.ca.dataSince ? ` · 쌓인 날짜 ${escapeHtml(found.ca.dataSince)} ~ ${escapeHtml(found.ca.dataUntil)}` : ''}`
+    : `${found && found.lastRun ? `마지막 적재 <b>${escapeHtml(found.lastRun.slice(0, 16))}</b> · ` : ''}
           ${found && found.dataSince ? `시트에 쌓인 주문 ${escapeHtml(found.dataSince)} ~ ${escapeHtml(found.dataUntil)} · ` : ''}
-          정상 주문(취소 · 반품 · 교환 제외) 기준 · 주문일 기준
+          정상 주문(취소 · 반품 · 교환 제외) 기준 · 주문일 기준 · UTM 은 기여기간 2시간`}
         </p>
       </div>
 
@@ -14507,6 +14522,14 @@ if (cafe24Result) {
 
   cafe24Result.addEventListener('click', (event) => {
     if (event.target.closest('[data-cafe="go"]')) { look(); return; }
+    // 탭은 이미 받아 둔 결과로 다시 그리기만 한다 (두 쪽 숫자가 한 번에 온다)
+    const tab = event.target.closest('[data-cafe="view"]');
+    if (tab) {
+      view = tab.dataset.viewKey === 'ca' ? 'ca' : 'order';
+      try { window.localStorage.setItem('minix-cafe24-view', view); } catch (ignore) { /* 거들기다 */ }
+      render();
+      return;
+    }
     // 베끼기는 엑셀 받기와 같은 글을 쓴다 (탭으로 나뉘어 있어 시트에 그대로 붙는다)
     const copyBtn = event.target.closest('[data-cafe="utm-copy"], [data-cafe="ca-copy"]');
     if (copyBtn) {
@@ -22231,7 +22254,7 @@ const STALE_TEXT = {
     title: '카페24 애널리틱스(30일 기여) 숫자가',
     body: `<p class="gfa-stale-why">30일 기여 숫자는 카페24 API 에 없어 <b>적재 PC</b> 가 하루 세 번 받아 와야 합니다.
         그 PC 의 크롬이 닫혔거나 카페24 관리자 로그인이 풀린 것입니다 —
-        <b>카페24 결과의 '애널리틱스 기준 · 기여기간 30일' 표가 그만큼 비어 있습니다.</b></p>
+        <b>카페24 결과 → 애널리틱스 기준 탭의 숫자가 그만큼 비어 있습니다.</b></p>
       <ol class="gfa-stale-how">
         <li>적재 PC 에서 <b>카페24적재.bat</b> 을 두 번 누르기</li>
         <li>열린 크롬에서 카페24 관리자 로그인 → 그 창에서 아무 키 (빈 날부터 저절로 메웁니다)</li>
