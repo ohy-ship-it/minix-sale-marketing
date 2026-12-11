@@ -22322,6 +22322,7 @@ if (personalLjm) {
   // ── 지표 ──────────────────────────────────────────────────────────
   // 메타 값과 카페24 값을 나란히 둔다. 카페24 ROAS 는 광고비 대비 **그 상품 자사몰 매출 전체**다
   // (광고가 데려온 주문만이 아니다 — 그래서 이름을 '자사몰 ROAS' 로 따로 붙인다).
+  // 표 칸 차례 (12/11): 공통 → 메타(파란 글자) ROAS · CPS · 구매수 · 매출 → 카페24(주황 글자) ROAS · CPS · 구매수 · 매출
   const METRICS = [
     { key: 'spend', name: '광고비', cell: (s) => won(s.spend), value: (s) => s.spend, fmt: won },
     { key: 'impressions', name: '노출', cell: (s) => num(s.impressions), value: (s) => s.impressions, fmt: num },
@@ -22330,21 +22331,20 @@ if (personalLjm) {
       value: (s) => perfRatio(s.linkClicks, s.impressions) || 0, fmt: perfPercent },
     { key: 'cpc', name: 'CPC', cell: (s) => blank(perfRatio(s.spend, s.linkClicks), won),
       value: (s) => perfRatio(s.spend, s.linkClicks) || 0, fmt: won },
-    { key: 'purchase', name: '메타 구매', cell: (s) => num(s.purchase), value: (s) => s.purchase, fmt: num },
-    { key: 'revenue', name: '메타 매출', cell: (s) => (s.revenue ? won(s.revenue) : dash), value: (s) => s.revenue, fmt: won },
-    { key: 'roas', name: '메타 ROAS', cell: (s) => blank(perfRatio(s.revenue, s.spend), perfRoas),
+    { key: 'roas', name: '메타 ROAS', tone: 'meta', cell: (s) => blank(perfRatio(s.revenue, s.spend), perfRoas),
       value: (s) => perfRatio(s.revenue, s.spend) || 0, fmt: perfRoas },
-    { key: 'cps', name: 'CPS', cell: (s) => blank(perfRatio(s.spend, s.purchase), won),
+    { key: 'cps', name: '메타 CPS', tone: 'meta', cell: (s) => blank(perfRatio(s.spend, s.purchase), won),
       value: (s) => perfRatio(s.spend, s.purchase) || 0, fmt: won },
-    { key: 'orders', name: '카페24 주문', cafe: true, cell: (s) => num(s.orders), value: (s) => s.orders, fmt: num },
-    { key: 'qty', name: '카페24 수량', cafe: true, cell: (s) => num(s.qty), value: (s) => s.qty, fmt: num },
-    { key: 'amount', name: '카페24 매출', cafe: true, cell: (s) => (s.amount ? won(s.amount) : dash), value: (s) => s.amount, fmt: won },
-    { key: 'shopRoas', name: '자사몰 ROAS', cafe: true, cell: (s) => blank(perfRatio(s.amount, s.spend), perfRoas),
+    { key: 'purchase', name: '메타 구매수', tone: 'meta', cell: (s) => num(s.purchase), value: (s) => s.purchase, fmt: num },
+    { key: 'revenue', name: '메타 매출', tone: 'meta', cell: (s) => (s.revenue ? won(s.revenue) : dash), value: (s) => s.revenue, fmt: won },
+    { key: 'shopRoas', name: '카페24 ROAS', tone: 'cafe', cafe: true, cell: (s) => blank(perfRatio(s.amount, s.spend), perfRoas),
       value: (s) => perfRatio(s.amount, s.spend) || 0, fmt: perfRoas },
-    { key: 'inflow', name: '카페24 유입', cafe: true, cell: (s) => num(s.inflow), value: (s) => s.inflow, fmt: num },
-    { key: 'shopCvr', name: '카페24 CVR', cafe: true, cell: (s) => blank(perfRatio(s.orders, s.inflow), perfPercent),
-      value: (s) => perfRatio(s.orders, s.inflow) || 0, fmt: perfPercent },
+    { key: 'shopCps', name: '카페24 CPS', tone: 'cafe', cafe: true, cell: (s) => blank(perfRatio(s.spend, s.orders), won),
+      value: (s) => perfRatio(s.spend, s.orders) || 0, fmt: won },
+    { key: 'orders', name: '카페24 구매수', tone: 'cafe', cafe: true, cell: (s) => num(s.orders), value: (s) => s.orders, fmt: num },
+    { key: 'amount', name: '카페24 매출', tone: 'cafe', cafe: true, cell: (s) => (s.amount ? won(s.amount) : dash), value: (s) => s.amount, fmt: won },
   ];
+  const tone = (one) => (one.tone ? ` ljm-c-${one.tone}` : '');
   const META_ONLY = METRICS.filter((one) => !one.cafe);
 
   // ── 그리기 ────────────────────────────────────────────────────────
@@ -22498,16 +22498,16 @@ if (personalLjm) {
     const groups = tableGroups();
     return `<div class="tool-table-wrap ljm-gap"><table class="tool-table er-split ljm-table">
       <thead><tr><th>${unit === 'week' ? '주' : '월'}</th>
-        ${METRICS.map((one) => `<th class="perf-num">${escape(one.name)}</th>`).join('')}</tr></thead>
+        ${METRICS.map((one) => `<th class="perf-num${tone(one)}">${escape(one.name)}</th>`).join('')}</tr></thead>
       <tbody>
-        <tr class="tr-sum"><td><b>합계</b></td>${METRICS.map((one) => `<td class="perf-num">${one.cell(s)}</td>`).join('')}</tr>
+        <tr class="tr-sum"><td><b>합계</b></td>${METRICS.map((one) => `<td class="perf-num${tone(one)}">${one.cell(s)}</td>`).join('')}</tr>
         ${groups.slice().reverse().map((group) => {
     const open = Boolean(openRows[`${unit}|${group.key}`]);
     return `<tr class="er-row ljm-row${open ? ' is-open' : ''}" data-ljm="toggle" data-key="${escape(group.key)}">
           <td class="er-name"><i data-lucide="chevron-right"></i>${escape(group.name)} <small class="tool-blank">${num(group.days.length)}일</small></td>
-          ${METRICS.map((one) => `<td class="perf-num">${one.cell(group.sum)}</td>`).join('')}</tr>
+          ${METRICS.map((one) => `<td class="perf-num${tone(one)}">${one.cell(group.sum)}</td>`).join('')}</tr>
           ${open ? group.days.slice().reverse().map((day) => `<tr class="ljm-day"><td>${escape(dayName(day.ymd))}</td>
-            ${METRICS.map((one) => `<td class="perf-num">${one.cell(day.sum)}</td>`).join('')}</tr>`).join('') : ''}`;
+            ${METRICS.map((one) => `<td class="perf-num${tone(one)}">${one.cell(day.sum)}</td>`).join('')}</tr>`).join('') : ''}`;
   }).join('')}
       </tbody></table></div>`;
   };
@@ -22530,18 +22530,18 @@ if (personalLjm) {
         return `<tr class="er-row ljm-row ljm-ad${open ? ' is-open' : ''}" data-ljm="adOpen" data-id="${escape(ad.id)}">
           <td class="er-name"><i data-lucide="chevron-right"></i>${ad.thumbnail ? `<img class="ljm-thumb" src="${escape(ad.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}${escape(ad.name)}</td>
           <td>${ad.active ? '<span class="tool-blank">게재중</span>' : ''} <small class="tool-blank">${ad.video ? '동영상' : '이미지'}</small></td>
-          ${META_ONLY.map((one) => `<td class="perf-num">${one.cell(ad)}</td>`).join('')}</tr>
+          ${META_ONLY.map((one) => `<td class="perf-num${tone(one)}">${one.cell(ad)}</td>`).join('')}</tr>
           ${open ? `<tr class="ljm-adcard"><td colspan="${span}"><div class="creative-grid">${adCard(ad, 'set')}${det.id === String(ad.id) && det.where === 'set' ? detPanel(ad) : ''}</div></td></tr>` : ''}`;
       }).join('');
     };
     return `<div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
-      <thead><tr><th>광고세트</th><th>집행일</th>${META_ONLY.map((one) => `<th class="perf-num">${escape(one.name)}</th>`).join('')}</tr></thead>
+      <thead><tr><th>광고세트</th><th>집행일</th>${META_ONLY.map((one) => `<th class="perf-num${tone(one)}">${escape(one.name)}</th>`).join('')}</tr></thead>
       <tbody>${list.map((row) => {
     const open = Boolean(openSets[row.id]);
     return `<tr class="er-row ljm-row${open ? ' is-open' : ''}" data-ljm="setToggle" data-id="${escape(row.id)}">
         <td class="er-name"><i data-lucide="chevron-right"></i><span><b>${escape(row.name)}</b><br><small class="tool-blank">${escape(row.campaign)}</small></span></td>
         <td>${escape(row.first.slice(5).replace('-', '/'))} ~ ${escape(row.last.slice(5).replace('-', '/'))}</td>
-        ${META_ONLY.map((one) => `<td class="perf-num">${one.cell(row.sum)}</td>`).join('')}</tr>
+        ${META_ONLY.map((one) => `<td class="perf-num${tone(one)}">${one.cell(row.sum)}</td>`).join('')}</tr>
         ${open ? inner(row) : ''}`;
   }).join('')}</tbody>
     </table></div>`;
@@ -22727,7 +22727,7 @@ if (personalLjm) {
       ${inner}</section>`;
 
   // 오른쪽에 카페24 상품 · 그 밑에 시작 · 끝 일자 (12/11)
-  const controls = () => `<div class="tool-card"><div class="ljm-controls">
+  const controls = () => `<div class="ljm-top"><div class="ljm-controls">
       <div class="perf-filter">
         <label class="perf-sort" title="카페24주문 탭에서 상품명 · 상품코드에 이 말이 든 주문, 또는 상품번호가 같은 주문을 셉니다 (쉼표로 여러 개)">카페24 상품
           <input type="search" data-ljm="product" value="${escape(product)}" placeholder="상품명 · 코드 · 번호" style="width:160px"></label>

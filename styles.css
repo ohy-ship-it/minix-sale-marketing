@@ -2385,3 +2385,7 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-empty{display:flex;align-items:center;gap:10px;padding:18px;border:1px dashed var(--line,#e5e7eb);border-radius:10px;color:#8c8c85;font-size:12px;justify-content:center}
 .ljm-busy{margin:0 0 8px}
 .ljm-scope{margin-top:8px;text-align:right;cursor:help}
+/* 이정민 — 맨 위 조회 칸은 테두리 없이 · 표 메타 칸 파랑 / 카페24 칸 주황 글자 (12/11) */
+.ljm-top{margin:0 0 14px;padding:0 2px}
+.ljm-table .ljm-c-meta,.tool-table .ljm-c-meta{color:#2563eb}
+.ljm-table .ljm-c-cafe,.tool-table .ljm-c-cafe{color:#ea580c}
