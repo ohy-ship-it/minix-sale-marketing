@@ -22209,8 +22209,7 @@ if (personalLjm) {
   let since = kept.since || '2026-09-01';
   let until = kept.until || today();
   let product = kept.product !== undefined ? kept.product : '플렌더';
-  let unit = ['all', 'day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'all';
-  let pick = null;   // 카드에 보일 기간 (막대를 눌러 고른다 · null = 가장 최근)
+  let unit = ['day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'day';
   let dayAt = null;   // 일별 막대 — 보이는 7칸의 첫 자리 (null = 가장 최근 7일)
   const DAY_PAGE = 7;
   let adSort = kept.adSort || 'spend';
@@ -22392,7 +22391,6 @@ if (personalLjm) {
     </div>`;
   };
   const wholeBox = () => statRows(total(), true);
-  const pickedRow = (rows) => rows.find((row) => row.key === pick) || rows[rows.length - 1];
 
   /* 추이 그래프 (12/11) — 광고비(파랑) · 노출수(노랑) · 클릭수(초록) · 판매수(보라)를 한 칸에 나란히.
      단위가 서로 달라(원 · 회 · 건) 막대 높이는 **지표마다 기간 중 가장 큰 값**을 꼭대기로 맞춘다.
@@ -22426,7 +22424,6 @@ if (personalLjm) {
     const gap = fit ? Math.max(2, Math.round(bar * 0.14)) : 2;
     const big = fit ? 1.15 : 1;
     const groupWidth = SERIES.length * bar + (SERIES.length - 1) * gap;
-    const chosen = (pickedRow(allRows) || {}).key;
     const marks = rows.map((row, i) => {
       const s = row.sum;
       const x0 = left + i * band + (band - groupWidth) / 2;
@@ -22442,15 +22439,15 @@ if (personalLjm) {
         return label ? path + vizText(x0 + k * (bar + gap) + bar / 2, top + plot - size - 3, short(value), { size: Math.min(10, Math.max(8, bar * 0.36)) }) : path;
       }).join('');
       const mid = left + i * band + band / 2;
-      return `<g data-ljm="pick" data-key="${escape(row.key)}" style="cursor:pointer"><title>${escape(tip)}</title>
-        <rect x="${left + i * band + 2}" y="0" width="${band - 4}" height="${top + plot + foot}" rx="8" fill="${row.key === chosen ? '#eef2ff' : 'transparent'}"></rect>
+      return `<g><title>${escape(tip)}</title>
+        <rect x="${left + i * band}" y="0" width="${band}" height="${top + plot}" fill="transparent"></rect>
         ${bars}
         ${vizText(mid, 14, `ROAS ${roas === null ? '—' : perfRoas(roas)}`, { fill: VIZ_INK, size: 9.5 * big })}
         ${vizText(mid, 29, `CPS ${cps === null ? '—' : won(cps)}`, { size: 9 * big })}
         ${vizText(mid, top + plot + 16, fit ? row.name : row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 * big })}</g>`;
     }).join('');
     return `<div class="viz-card">
-      <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대를 누르면 아래 카드가 그 기간 숫자로 바뀝니다</small></h4>
+      <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대에 마우스를 올리면 값이 보입니다</small></h4>
       <div class="ljm-legend">${SERIES.map((one) => `<span><i style="background:${one.color}"></i>${escape(one.name)}</span>`).join('')}<span class="tool-blank">판매수 = 카페24 구매수</span></div>
       ${paged ? `<div class="ljm-pager">
         <button type="button" class="ljm-arrow" data-ljm="dayPrev" aria-label="이전"${at <= 0 ? ' disabled' : ''}><i data-lucide="chevron-left"></i></button>
@@ -22759,15 +22756,13 @@ if (personalLjm) {
     return `<div class="tool-card er-detail">
       ${status === 'loading' ? `<p class="perf-note">${data.stale ? '지난번 받은 값을 먼저 보여 드립니다 — 새 값을 받는 중…' : '새로 받는 중…'}</p>` : ''}
       ${data.cafe24 && data.cafe24.notice ? `<p class="perf-warn">${escape(data.cafe24.notice)}</p>` : ''}
+      <h5 class="er-h">종합결과 <small>${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값 (30분)' : ''}</small></h5>
+      ${wholeBox()}
       <h5 class="er-h">기간별 추이
-        <span class="perf-chips" style="margin-left:8px">${[['all', '종합'], ['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
-    `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span>
-        <small>${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값 (30분)' : ''}</small></h5>
-      ${unit === 'all' ? `<h5 class="er-h">종합결과 <small>${escape(since)} ~ ${escape(until)} 전체</small></h5>${wholeBox()}`
-    : `${chart(rows)}
-      <h5 class="er-h">${escape((pickedRow(rows) || {}).name || '')} <small>${unit === 'day' ? '일별' : unit === 'week' ? '주간' : '월별'} · 막대를 눌러 다른 기간 보기</small></h5>
-      ${pickedRow(rows) ? statRows(pickedRow(rows).sum, true) : ''}
-      ${periodTable()}`}
+        <span class="perf-chips" style="margin-left:8px">${[['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
+    `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span></h5>
+      ${chart(rows)}
+      ${periodTable()}
       <h5 class="er-h">광고세트별 <small>메타 숫자만 · 광고비 큰 차례</small></h5>
       ${adsetTable()}
       <h5 class="er-h">발행 소재 <small>소재별 결과와 같은 카드 · 위 기간 · 위 광고세트</small></h5>
@@ -22787,7 +22782,6 @@ if (personalLjm) {
     if (since > until) { status = 'error'; error = '시작일이 종료일보다 뒤입니다.'; render(); return; }
     save();
     dayAt = null;   // 기간이 바뀌면 가장 최근 7일부터
-    pick = null;
     status = 'loading';
     render();
     const want = `${since}|${until}|${product}`;
@@ -22837,8 +22831,7 @@ if (personalLjm) {
       if (days === 'month') since = `${until.slice(0, 8)}01`;
       else since = perfYmd(perfDaysAgo(Number(days) - 1));
       load();
-    } else if (what === 'unit') { unit = hit.dataset.unit; dayAt = null; pick = null; save(); render(); }
-    else if (what === 'pick') { pick = hit.dataset.key; render(); }
+    } else if (what === 'unit') { unit = hit.dataset.unit; dayAt = null; save(); render(); }
     else if (what === 'dayPrev' || what === 'dayNext') {
       const count = periods().length;
       const lastAt = Math.max(count - DAY_PAGE, 0);
