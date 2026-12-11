@@ -22337,8 +22337,9 @@ if (personalLjm) {
     <small>${escape(label)}</small><b>${value}</b>${hint ? `<em>${hint}</em>` : ''}</span>`;
 
   /* 종합결과 (12/11 요청 차례):
-       광고비 · 메타 구매전환값 · 메타 구매수 · 메타 ROAS · 메타 CPS · 메타 CVR
-       카페24 매출 · 카페24 구매수 · 카페24 ROAS · 카페24 CPS · 카페24 CVR
+       광고비 · 노출수 · 클릭수 · CPC · CTR · CPM
+       (옅은 파랑) 메타 구매전환값 · 메타 구매수 · 메타 ROAS · 메타 CPS · 메타 CVR
+       (옅은 노랑) 카페24 매출 · 카페24 구매수 · 카페24 ROAS · 카페24 CPS · 카페24 CVR
      카페24 구매수 = 정상 주문 건수. 카페24 CVR 분모는 카페24 애널리틱스 유입수다 (12/11) —
      이 광고세트들의 광고명이 utm_content 인 유입만 센다. */
   const inflowHint = (s) => {
@@ -22352,13 +22353,20 @@ if (personalLjm) {
     const s = total();
     return `<div class="bg-stats er-hero">
       ${statBox('광고비', won(s.spend), `광고세트 ${num(adsets().length)}개`)}
+      ${statBox('노출수', num(s.impressions), '')}
+      ${statBox('클릭수', num(s.linkClicks), '링크클릭')}
+      ${statBox('CPC', blank(perfRatio(s.spend, s.linkClicks), won), '광고비 ÷ 클릭수')}
+      ${statBox('CTR', blank(perfRatio(s.linkClicks, s.impressions), perfPercent), '클릭수 ÷ 노출수')}
+      ${statBox('CPM', blank(perfRatio(s.spend * 1000, s.impressions), won), '광고비 ÷ 노출수 × 1,000')}
+    </div>
+    <div class="bg-stats er-hero ljm-meta" style="margin-top:8px">
       ${statBox('메타 구매전환값', won(s.revenue), '메타가 센 구매 매출')}
       ${statBox('메타 구매수', num(s.purchase), '')}
       ${statBox('메타 ROAS', blank(perfRatio(s.revenue, s.spend), perfRoas), '구매전환값 ÷ 광고비')}
       ${statBox('메타 CPS', blank(perfRatio(s.spend, s.purchase), won), '광고비 ÷ 메타 구매수')}
       ${statBox('메타 CVR', blank(perfRatio(s.purchase, s.linkClicks), perfPercent), `구매수 ÷ 링크클릭 ${num(s.linkClicks)}`)}
     </div>
-    <div class="bg-stats er-hero" style="margin-top:8px">
+    <div class="bg-stats er-hero ljm-cafe" style="margin-top:8px">
       ${statBox('카페24 매출', won(s.amount), `'${escape(data.product || '')}' 상품 · 판매가 × 수량`)}
       ${statBox('카페24 구매수', num(s.orders), `정상 주문 · ${num(s.qty)}개${s.cancelOrders ? ` · 취소·반품 ${num(s.cancelOrders)}건 따로` : ''}`)}
       ${statBox('카페24 ROAS', blank(perfRatio(s.amount, s.spend), perfRoas), '카페24 매출 ÷ 광고비')}

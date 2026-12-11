@@ -2341,3 +2341,13 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-table td.er-name svg{margin-right:4px;vertical-align:-2px}
 .ljm-table tr.ljm-day>td{color:#6b6a65;font-size:12px;background:#fcfbf9}
 .ljm-table tr.ljm-day>td:first-child{padding-left:28px}
+
+/* 이정민 종합결과 — 메타 카드는 옅은 파랑, 카페24 카드는 옅은 노랑 (12/11) */
+.ljm-meta .bg-stat{background:#f3f7fd;border-color:#d3e2f4}
+.ljm-meta .bg-stat small{color:#5c7ea6}
+.ljm-meta .bg-stat b{color:#1f5da3}
+.ljm-meta .bg-stat em{color:#8ba6c4}
+.ljm-cafe .bg-stat{background:#fdf8e8;border-color:#f0e2b0}
+.ljm-cafe .bg-stat small{color:#9a7d2e}
+.ljm-cafe .bg-stat b{color:#7a5d10}
+.ljm-cafe .bg-stat em{color:#b8a26a}
