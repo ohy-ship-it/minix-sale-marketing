@@ -2334,3 +2334,10 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .peek-panel.is-full{left:0;width:100vw;box-shadow:none;padding:18px max(32px,calc((100vw - 1040px)/2)) 48px}
 .peek-panel.is-full .peek-title{font-size:30px}
 .peek-panel.is-full .peek-body{min-height:220px}
+/* 이정민 트래킹 — 묶음 줄을 열면 일자별 줄 (12/11) */
+.ljm-table tr.ljm-row{cursor:pointer}
+.ljm-table tr.ljm-row:hover>td{background:#faf9f6}
+.ljm-table td.er-name{display:table-cell;white-space:nowrap}
+.ljm-table td.er-name svg{margin-right:4px;vertical-align:-2px}
+.ljm-table tr.ljm-day>td{color:#6b6a65;font-size:12px;background:#fcfbf9}
+.ljm-table tr.ljm-day>td:first-child{padding-left:28px}

@@ -22216,6 +22216,7 @@ if (personalLjm) {
   let data = null;
   let ads = { status: 'idle', rows: [], error: '', key: '' };
   let started = false;
+  const openRows = {};   // 열어 둔 묶음 줄 ('단위|열쇠')
 
   const save = () => {
     try {
@@ -22382,15 +22383,55 @@ if (personalLjm) {
     </div>`;
   };
 
-  const periodTable = (rows) => {
+  /* 표는 묶음 줄(주 · 월)만 먼저 보이고, 화살표를 열면 그 안의 **일자별 줄**이 나온다 (12/11).
+     일별로 볼 때는 달마다 묶어 두고 열면 그 달의 날짜가 나온다 (막대는 그대로 하루씩). */
+  const dayName = (ymd) => `${ymd.slice(5).replace('-', '/')} (${'일월화수목금토'[asDate(ymd).getUTCDay()]})`;
+  const groupOf = (ymd) => (unit === 'day' ? ymd.slice(0, 7) : bucketOf(ymd));
+  const groupName = (key) => (unit === 'day' ? `${key.slice(0, 4)}년 ${Number(key.slice(5, 7))}월` : bucketName(key));
+  const tableGroups = () => {
+    const days = {};
+    const order = [];
+    for (let at = asDate(since); ymdOf(at) <= until; at.setUTCDate(at.getUTCDate() + 1)) {
+      const ymd = ymdOf(at);
+      days[ymd] = emptySum();
+      order.push(ymd);
+      if (order.length > 1200) break;
+    }
+    (data.meta || []).forEach((row) => { if (days[row.day]) addMeta(days[row.day], row); });
+    ((data.cafe24 && data.cafe24.days) || []).forEach((row) => { if (days[row.day]) addCafe(days[row.day], row); });
+    const groups = {};
+    const keys = [];
+    order.forEach((ymd) => {
+      const key = groupOf(ymd);
+      if (!groups[key]) { groups[key] = { key, name: groupName(key), sum: emptySum(), days: [] }; keys.push(key); }
+      addMeta(groups[key].sum, days[ymd]);
+      addCafe(groups[key].sum, days[ymd]);
+      groups[key].days.push({ ymd, sum: days[ymd] });
+    });
+    return keys.map((key) => groups[key]);
+  };
+  const periodTable = () => {
     const s = total();
-    return `<div class="tool-table-wrap"><table class="tool-table er-split">
-      <thead><tr><th>${unit === 'day' ? '날짜' : unit === 'week' ? '주' : '월'}</th>
+    const groups = tableGroups();
+    const allOpen = groups.length && groups.every((one) => openRows[`${unit}|${one.key}`]);
+    return `<div class="perf-filter" style="margin:4px 0">
+        <button type="button" class="tool-copy-all" data-ljm="openAll">
+          <i data-lucide="${allOpen ? 'chevrons-down-up' : 'chevrons-up-down'}"></i>${allOpen ? '일자별 모두 닫기' : '일자별 모두 열기'}</button>
+        <span class="perf-note">줄 앞 화살표를 누르면 그 ${unit === 'week' ? '주' : '달'}의 일자별 숫자가 나옵니다.</span>
+      </div>
+      <div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
+      <thead><tr><th>${unit === 'week' ? '주' : '월'}</th>
         ${METRICS.map((one) => `<th class="perf-num">${escape(one.name)}</th>`).join('')}</tr></thead>
       <tbody>
         <tr class="tr-sum"><td><b>합계</b></td>${METRICS.map((one) => `<td class="perf-num">${one.cell(s)}</td>`).join('')}</tr>
-        ${rows.slice().reverse().map((row) => `<tr><td><b>${escape(row.name)}</b></td>
-          ${METRICS.map((one) => `<td class="perf-num">${one.cell(row.sum)}</td>`).join('')}</tr>`).join('')}
+        ${groups.slice().reverse().map((group) => {
+    const open = Boolean(openRows[`${unit}|${group.key}`]);
+    return `<tr class="er-row ljm-row${open ? ' is-open' : ''}" data-ljm="toggle" data-key="${escape(group.key)}">
+          <td class="er-name"><i data-lucide="chevron-right"></i>${escape(group.name)} <small class="tool-blank">${num(group.days.length)}일</small></td>
+          ${METRICS.map((one) => `<td class="perf-num">${one.cell(group.sum)}</td>`).join('')}</tr>
+          ${open ? group.days.slice().reverse().map((day) => `<tr class="ljm-day"><td>${escape(dayName(day.ymd))}</td>
+            ${METRICS.map((one) => `<td class="perf-num">${one.cell(day.sum)}</td>`).join('')}</tr>`).join('') : ''}`;
+  }).join('')}
       </tbody></table></div>`;
   };
 
@@ -22512,7 +22553,7 @@ if (personalLjm) {
       <div class="perf-chips" style="margin-bottom:8px">${METRICS.map((one) =>
     `<button type="button" class="perf-chip${metric === one.key ? ' is-on' : ''}" data-ljm="metric" data-metric="${one.key}">${escape(one.name)}</button>`).join('')}</div>
       ${chart(rows)}
-      ${periodTable(rows)}
+      ${periodTable()}
       <h5 class="er-h">광고세트별 <small>메타 숫자만 · 광고비 큰 차례</small></h5>
       ${adsetTable()}
       <h5 class="er-h">발행 소재 <small>소재별 결과와 같은 카드 · 위 기간 · 위 광고세트</small></h5>
@@ -22576,6 +22617,16 @@ if (personalLjm) {
     else if (what === 'metric') { metric = hit.dataset.metric; save(); render(); }
     else if (what === 'ads') loadAds(false);
     else if (what === 'adsRedo') loadAds(true);
+    else if (what === 'toggle') {
+      const key = `${unit}|${hit.dataset.key}`;
+      if (openRows[key]) delete openRows[key]; else openRows[key] = true;
+      render();
+    } else if (what === 'openAll') {
+      const groups = tableGroups();
+      const shut = groups.length && groups.every((one) => openRows[`${unit}|${one.key}`]);
+      groups.forEach((one) => { if (shut) delete openRows[`${unit}|${one.key}`]; else openRows[`${unit}|${one.key}`] = true; });
+      render();
+    }
   });
   personalLjm.addEventListener('change', (event) => {
     const hit = event.target.closest('[data-ljm]');
