@@ -22210,7 +22210,7 @@ if (personalLjm) {
   let until = kept.until || today();
   let product = kept.product !== undefined ? kept.product : '플렌더';
   let unit = ['day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'day';
-  let metric = kept.metric || 'spend';
+  let view = kept.view === 'table' ? 'table' : 'card';   // 기간별 추이 아래 — 카드 · 표
   let adSort = kept.adSort || 'spend';
   let status = 'idle';     // idle · loading · ready · error
   let error = '';
@@ -22221,7 +22221,7 @@ if (personalLjm) {
 
   const save = () => {
     try {
-      window.localStorage.setItem(STORE, JSON.stringify({ since, until, product, unit, metric, adSort }));
+      window.localStorage.setItem(STORE, JSON.stringify({ since, until, product, unit, view, adSort }));
     } catch (ignore) { /* 거들기다 */ }
   };
 
@@ -22331,7 +22331,6 @@ if (personalLjm) {
       value: (s) => perfRatio(s.orders, s.inflow) || 0, fmt: perfPercent },
   ];
   const META_ONLY = METRICS.filter((one) => !one.cafe);
-  const metricOf = () => METRICS.find((one) => one.key === metric) || METRICS[0];
 
   // ── 그리기 ────────────────────────────────────────────────────────
   const statBox = (label, value, hint) => `<span class="bg-stat">
@@ -22350,64 +22349,86 @@ if (personalLjm) {
       + (s.caOrders ? ` · 애널리틱스 구매 ${num(s.caOrders)}건` : '')
       + (info.dataUntil ? ` · ${escape(info.dataUntil.slice(5).replace('-', '/'))}까지 적재` : '');
   };
-  const wholeBox = () => {
-    const s = total();
+  /* 종합결과 세 줄. full 이 아니면(기간별 카드) 아래 풀이 글을 빼고 짧게 그린다. */
+  const statRows = (s, full) => {
+    const h = (text) => (full ? text : '');
     return `<div class="bg-stats er-hero">
-      ${statBox('광고비', won(s.spend), `광고세트 ${num(adsets().length)}개`)}
+      ${statBox('광고비', won(s.spend), h(`광고세트 ${num(adsets().length)}개`))}
       ${statBox('노출수', num(s.impressions), '')}
-      ${statBox('클릭수', num(s.linkClicks), '링크클릭')}
-      ${statBox('CPC', blank(perfRatio(s.spend, s.linkClicks), won), '광고비 ÷ 클릭수')}
-      ${statBox('CTR', blank(perfRatio(s.linkClicks, s.impressions), perfPercent), '클릭수 ÷ 노출수')}
-      ${statBox('CPM', blank(perfRatio(s.spend * 1000, s.impressions), won), '광고비 ÷ 노출수 × 1,000')}
+      ${statBox('클릭수', num(s.linkClicks), h('링크클릭'))}
+      ${statBox('CPC', blank(perfRatio(s.spend, s.linkClicks), won), h('광고비 ÷ 클릭수'))}
+      ${statBox('CTR', blank(perfRatio(s.linkClicks, s.impressions), perfPercent), h('클릭수 ÷ 노출수'))}
+      ${statBox('CPM', blank(perfRatio(s.spend * 1000, s.impressions), won), h('광고비 ÷ 노출수 × 1,000'))}
     </div>
-    <div class="bg-stats er-hero ljm-meta" style="margin-top:8px">
-      ${statBox('메타 구매전환값', won(s.revenue), '메타가 센 구매 매출')}
+    <div class="bg-stats er-hero ljm-meta" style="margin-top:${full ? 8 : 6}px">
+      ${statBox('메타 구매전환값', won(s.revenue), h('메타가 센 구매 매출'))}
       ${statBox('메타 구매수', num(s.purchase), '')}
-      ${statBox('메타 ROAS', blank(perfRatio(s.revenue, s.spend), perfRoas), '구매전환값 ÷ 광고비')}
-      ${statBox('메타 CPS', blank(perfRatio(s.spend, s.purchase), won), '광고비 ÷ 메타 구매수')}
-      ${statBox('메타 CVR', blank(perfRatio(s.purchase, s.linkClicks), perfPercent), `구매수 ÷ 링크클릭 ${num(s.linkClicks)}`)}
+      ${statBox('메타 ROAS', blank(perfRatio(s.revenue, s.spend), perfRoas), h('구매전환값 ÷ 광고비'))}
+      ${statBox('메타 CPS', blank(perfRatio(s.spend, s.purchase), won), h('광고비 ÷ 메타 구매수'))}
+      ${statBox('메타 CVR', blank(perfRatio(s.purchase, s.linkClicks), perfPercent), h(`구매수 ÷ 링크클릭 ${num(s.linkClicks)}`))}
     </div>
-    <div class="bg-stats er-hero ljm-cafe" style="margin-top:8px">
-      ${statBox('카페24 매출', won(s.amount), `'${escape(data.product || '')}' 상품 · 판매가 × 수량`)}
-      ${statBox('카페24 구매수', num(s.orders), `정상 주문 · ${num(s.qty)}개${s.cancelOrders ? ` · 취소·반품 ${num(s.cancelOrders)}건 따로` : ''}`)}
-      ${statBox('카페24 ROAS', blank(perfRatio(s.amount, s.spend), perfRoas), '카페24 매출 ÷ 광고비')}
-      ${statBox('카페24 CPS', blank(perfRatio(s.spend, s.orders), won), '광고비 ÷ 카페24 구매수')}
-      ${statBox('카페24 CVR', blank(perfRatio(s.orders, s.inflow), perfPercent), inflowHint(s))}
+    <div class="bg-stats er-hero ljm-cafe" style="margin-top:${full ? 8 : 6}px">
+      ${statBox('카페24 매출', won(s.amount), h(`'${escape(data.product || '')}' 상품 · 판매가 × 수량`))}
+      ${statBox('카페24 구매수', num(s.orders), h(`정상 주문 · ${num(s.qty)}개${s.cancelOrders ? ` · 취소·반품 ${num(s.cancelOrders)}건 따로` : ''}`))}
+      ${statBox('카페24 ROAS', blank(perfRatio(s.amount, s.spend), perfRoas), h('카페24 매출 ÷ 광고비'))}
+      ${statBox('카페24 CPS', blank(perfRatio(s.spend, s.orders), won), h('광고비 ÷ 카페24 구매수'))}
+      ${statBox('카페24 CVR', blank(perfRatio(s.orders, s.inflow), perfPercent), h(inflowHint(s)))}
+    </div>`;
+  };
+  const wholeBox = () => statRows(total(), true);
+
+  /* 추이 그래프 (12/11) — 광고비(파랑) · 노출수(노랑) · 클릭수(초록) · 판매수(보라)를 한 칸에 나란히.
+     단위가 서로 달라(원 · 회 · 건) 막대 높이는 **지표마다 기간 중 가장 큰 값**을 꼭대기로 맞춘다.
+     판매수는 카페24 구매수(정상 주문). 막대 묶음 위에 카페24 ROAS · CPS 를 적는다. */
+  const SERIES = [
+    { name: '광고비', color: '#3b82f6', value: (s) => s.spend, fmt: won },
+    { name: '노출수', color: '#eab308', value: (s) => s.impressions, fmt: num },
+    { name: '클릭수', color: '#22c55e', value: (s) => s.linkClicks, fmt: num },
+    { name: '판매수', color: '#8b5cf6', value: (s) => s.orders, fmt: num },
+  ];
+  const chart = (rows) => {
+    const peaks = SERIES.map((one) => Math.max(...rows.map((row) => one.value(row.sum)), 0) || 1);
+    const band = 76;
+    const left = 8;
+    const width = Math.max(960, left * 2 + band * rows.length);
+    const top = 38;
+    const plot = 160;
+    const foot = 28;
+    const bar = 13;
+    const gap = 2;
+    const groupWidth = SERIES.length * bar + (SERIES.length - 1) * gap;
+    const marks = rows.map((row, i) => {
+      const s = row.sum;
+      const x0 = left + i * band + (band - groupWidth) / 2;
+      const roas = perfRatio(s.amount, s.spend);
+      const cps = perfRatio(s.spend, s.orders);
+      const tip = [row.name, ...SERIES.map((one) => `${one.name} ${one.fmt(one.value(s))}`),
+        `카페24 ROAS ${roas === null ? '—' : perfRoas(roas)}`, `카페24 CPS ${cps === null ? '—' : won(cps)}`].join(' · ');
+      const bars = SERIES.map((one, k) => {
+        const value = one.value(s);
+        const size = value > 0 ? Math.max(2, Math.round((value / peaks[k]) * plot)) : 0;
+        return size ? `<path d="${vizCapPath(x0 + k * (bar + gap), top + plot - size, bar, size)}" fill="${one.color}"></path>` : '';
+      }).join('');
+      const mid = left + i * band + band / 2;
+      return `<g><title>${escape(tip)}</title>
+        <rect x="${left + i * band}" y="0" width="${band}" height="${top + plot}" fill="transparent"></rect>
+        ${bars}
+        ${vizText(mid, 13, `ROAS ${roas === null ? '—' : perfRoas(roas)}`, { fill: VIZ_INK, size: 9.5 })}
+        ${vizText(mid, 26, `CPS ${cps === null ? '—' : won(cps)}`, { size: 9 })}
+        ${vizText(mid, top + plot + 16, row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 })}</g>`;
+    }).join('');
+    return `<div class="viz-card">
+      <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대에 마우스를 올리면 값이 보입니다</small></h4>
+      <div class="ljm-legend">${SERIES.map((one) => `<span><i style="background:${one.color}"></i>${escape(one.name)}</span>`).join('')}<span class="tool-blank">판매수 = 카페24 구매수</span></div>
+      <div class="ljm-chart-scroll"><svg class="viz" width="${width}" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이" style="max-width:none">
+        <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
+        ${marks}</svg></div>
     </div>`;
   };
 
-  // 세로 막대 하나 — 고른 지표 한 줄만 그린다 (두 축을 겹치지 않는다)
-  const chart = (rows) => {
-    const one = metricOf();
-    const values = rows.map((row) => one.value(row.sum));
-    const peak = Math.max(...values, 0) || 1;
-    const width = 960;
-    const top = 22;
-    const plot = 150;
-    const foot = 30;
-    const left = 8;
-    const band = (width - left * 2) / Math.max(rows.length, 1);
-    const bar = Math.max(2, Math.min(36, band * 0.62));
-    const every = Math.max(1, Math.ceil(rows.length / 16));   // 이름은 16개쯤만 적는다
-    const showValue = rows.length <= 20;
-    const marks = rows.map((row, i) => {
-      const value = values[i];
-      const size = value > 0 ? Math.max(2, Math.round((value / peak) * plot)) : 0;
-      const x = left + i * band + (band - bar) / 2;
-      const y = top + plot - size;
-      return `<g><title>${escape(row.name)} · ${escape(one.fmt(value))}</title>
-        <rect x="${x - (band - bar) / 2}" y="${top}" width="${band}" height="${plot}" fill="transparent"></rect>
-        ${size ? `<path d="${vizCapPath(x, y, bar, size)}" fill="${one.cafe ? VIZ_SERIES[1] : VIZ_SERIES[0]}"></path>` : ''}
-        ${showValue && value ? vizText(x + bar / 2, y - 6, one.fmt(value), { fill: VIZ_INK, size: 9 }) : ''}
-        ${i % every === 0 ? vizText(x + bar / 2, top + plot + 15, row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 }) : ''}</g>`;
-    }).join('');
-    return `<div class="viz-card">
-      <h4>${escape(one.name)} 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대에 마우스를 올리면 값이 보입니다</small></h4>
-      <svg class="viz" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="${escape(one.name)} 추이">
-        <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
-        ${marks}</svg>
-    </div>`;
-  };
+  // 기간마다 종합결과와 같은 카드 (새 기간이 위)
+  const periodCards = (rows) => `<div class="ljm-cards">${rows.slice().reverse().map((row) => `<div class="ljm-card">
+      <h6>${escape(row.name)}</h6>${statRows(row.sum, false)}</div>`).join('')}</div>`;
 
   /* 표는 묶음 줄(주 · 월)만 먼저 보이고, 화살표를 열면 그 안의 **일자별 줄**이 나온다 (12/11).
      일별로 볼 때는 달마다 묶어 두고 열면 그 달의 날짜가 나온다 (막대는 그대로 하루씩). */
@@ -22546,18 +22567,23 @@ if (personalLjm) {
       <div class="creative-grid">${sortedAds().map(adCard).join('')}</div>`;
   };
 
-  const controls = () => `<div class="tool-card"><div class="perf-filter">
-      <label class="perf-sort">시작 <input type="date" data-ljm="since" value="${escape(since)}"></label>
-      <label class="perf-sort">끝 <input type="date" data-ljm="until" value="${escape(until)}"></label>
-      <span class="perf-chips">
-        <button type="button" class="perf-chip" data-ljm="range" data-days="30">최근 30일</button>
-        <button type="button" class="perf-chip" data-ljm="range" data-days="90">최근 90일</button>
-        <button type="button" class="perf-chip" data-ljm="range" data-days="month">이번 달</button>
-      </span>
-      <label class="perf-sort" title="카페24주문 탭에서 상품명 · 상품코드에 이 말이 든 주문, 또는 상품번호가 같은 주문을 셉니다 (쉼표로 여러 개)">카페24 상품
-        <input type="search" data-ljm="product" value="${escape(product)}" placeholder="상품명 · 코드 · 번호" style="width:160px"></label>
-      <button type="button" class="tool-copy-all" data-ljm="load"${status === 'loading' ? ' disabled' : ''}>
-        <i data-lucide="refresh-cw"></i>${status === 'loading' ? '받는 중…' : '조회'}</button>
+  // 오른쪽에 카페24 상품 · 그 밑에 시작 · 끝 일자 (12/11)
+  const controls = () => `<div class="tool-card"><div class="ljm-controls">
+      <div class="perf-filter">
+        <label class="perf-sort" title="카페24주문 탭에서 상품명 · 상품코드에 이 말이 든 주문, 또는 상품번호가 같은 주문을 셉니다 (쉼표로 여러 개)">카페24 상품
+          <input type="search" data-ljm="product" value="${escape(product)}" placeholder="상품명 · 코드 · 번호" style="width:160px"></label>
+        <button type="button" class="tool-copy-all" data-ljm="load"${status === 'loading' ? ' disabled' : ''}>
+          <i data-lucide="refresh-cw"></i>${status === 'loading' ? '받는 중…' : '조회'}</button>
+      </div>
+      <div class="perf-filter">
+        <label class="perf-sort">시작 <input type="date" data-ljm="since" value="${escape(since)}"></label>
+        <label class="perf-sort">끝 <input type="date" data-ljm="until" value="${escape(until)}"></label>
+        <span class="perf-chips">
+          <button type="button" class="perf-chip" data-ljm="range" data-days="30">최근 30일</button>
+          <button type="button" class="perf-chip" data-ljm="range" data-days="90">최근 90일</button>
+          <button type="button" class="perf-chip" data-ljm="range" data-days="month">이번 달</button>
+        </span>
+      </div>
     </div>
     <p class="perf-note">미닉스 메타 계정 · 캠페인 이름에 <b>플렌더</b> · 광고세트 이름에 <b>비밀특가</b> 또는 <b>secret</b> 이 든 광고세트만 셉니다.
       카페24 숫자는 광고 귀속이 아니라 <b>그 상품의 자사몰 주문 전체</b>입니다 (마지막 적재 ${escape(data && data.cafe24 && data.cafe24.lastRun
@@ -22576,10 +22602,12 @@ if (personalLjm) {
       <h5 class="er-h">기간별 추이
         <span class="perf-chips" style="margin-left:8px">${[['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
     `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span></h5>
-      <div class="perf-chips" style="margin-bottom:8px">${METRICS.map((one) =>
-    `<button type="button" class="perf-chip${metric === one.key ? ' is-on' : ''}" data-ljm="metric" data-metric="${one.key}">${escape(one.name)}</button>`).join('')}</div>
       ${chart(rows)}
-      ${periodTable()}
+      <div class="perf-chips" style="margin:6px 0">
+        <button type="button" class="perf-chip${view === 'card' ? ' is-on' : ''}" data-ljm="view" data-view="card">카드로 보기</button>
+        <button type="button" class="perf-chip${view === 'table' ? ' is-on' : ''}" data-ljm="view" data-view="table">표로 보기</button>
+      </div>
+      ${view === 'table' ? periodTable() : periodCards(rows)}
       <h5 class="er-h">광고세트별 <small>메타 숫자만 · 광고비 큰 차례</small></h5>
       ${adsetTable()}
       <h5 class="er-h">발행 소재 <small>소재별 결과와 같은 카드 · 위 기간 · 위 광고세트</small></h5>
@@ -22648,7 +22676,7 @@ if (personalLjm) {
       else since = perfYmd(perfDaysAgo(Number(days) - 1));
       load();
     } else if (what === 'unit') { unit = hit.dataset.unit; save(); render(); }
-    else if (what === 'metric') { metric = hit.dataset.metric; save(); render(); }
+    else if (what === 'view') { view = hit.dataset.view === 'table' ? 'table' : 'card'; save(); render(); }
     else if (what === 'ads') loadAds(false);
     else if (what === 'adsRedo') loadAds(true);
     else if (what === 'toggle') {

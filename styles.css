@@ -2351,3 +2351,14 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-cafe .bg-stat small{color:#9a7d2e}
 .ljm-cafe .bg-stat b{color:#7a5d10}
 .ljm-cafe .bg-stat em{color:#b8a26a}
+/* 이정민 — 오른쪽 조회 칸 · 기간별 카드 · 합친 추이 그래프 (12/11) */
+.ljm-controls{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.ljm-controls .perf-filter{justify-content:flex-end;margin:0}
+.ljm-legend{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;margin:2px 0 6px}
+.ljm-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.ljm-chart-scroll{overflow-x:auto}
+.ljm-cards{display:flex;flex-direction:column;gap:10px;max-height:640px;overflow-y:auto;padding-right:4px}
+.ljm-card{border:1px solid var(--line,#e5e7eb);border-radius:10px;padding:10px 12px;background:#fff}
+.ljm-card h6{margin:0 0 6px;font-size:13px}
+.ljm-card .bg-stat{padding:6px 8px}
+.ljm-card .bg-stat b{font-size:14px}
