@@ -14083,11 +14083,12 @@ if (cafe24Result) {
     // 12/11 속도: 보고 있는 탭 쪽만 받는다. 애널리틱스는 상품 검색과 상관없어 기간만 맞으면 다시 쓴다.
     const part = view;
     const key = want();
-    askSheet({ action: 'cafe24Lookup', q: query, since, until, part })
+    fetchPart(part)
       .then((body) => {
-        got[part] = body;
-        gotKey[part] = key;
         if (view === part && want() === key) { found = body; state = 'ready'; error = ''; render(); }
+        // 보고 있는 탭이 오면 다른 탭도 뒤에서 미리 받아 둔다 (탭을 누르면 바로 뜨게)
+        const other = part === 'ca' ? 'order' : 'ca';
+        if (gotKey[other] !== wantOf(other)) fetchPart(other).catch(() => { /* 누를 때 다시 받는다 */ });
       })
       .catch((reason) => {
         if (view === part && want() === key) { state = 'error'; error = reason.message; render(); }
@@ -14095,7 +14096,20 @@ if (cafe24Result) {
   };
   const got = { order: null, ca: null };
   const gotKey = { order: '', ca: '' };
-  const want = () => (view === 'ca' ? `${since}|${until}` : `${query}|${since}|${until}`);
+  const pending = {};   // 'part|조건' → 받는 중인 약속 (같은 것을 두 번 부르지 않게)
+  const wantOf = (part) => (part === 'ca' ? `${since}|${until}` : `${query}|${since}|${until}`);
+  const want = () => wantOf(view);
+  const fetchPart = (part) => {
+    const key = wantOf(part);
+    if (got[part] && gotKey[part] === key) return Promise.resolve(got[part]);
+    const slot = `${part}|${key}`;
+    if (!pending[slot]) {
+      pending[slot] = askSheet({ action: 'cafe24Lookup', q: query, since, until, part })
+        .then((body) => { got[part] = body; gotKey[part] = key; return body; })
+        .finally(() => { delete pending[slot]; });
+    }
+    return pending[slot];
+  };
 
   const tile = (label, value, note) => `<div class="page-stat"><small>${label}</small>
     <strong>${value}</strong>${note ? `<em>${note}</em>` : ''}</div>`;

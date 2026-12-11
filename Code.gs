@@ -3016,7 +3016,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-2';
+var META_MAKE_BUILD = '12/11-3';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12260,10 +12260,12 @@ function cafe24LookupRun_(payload, part) {
     return empty;
   }
 
-  // 쓰는 칸은 A~M (날짜 · 주문번호 · 상품번호 · 코드 · 이름 · 수량 · 금액 · 상태) 까지다
-  var grid = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.min(13, CAFE24_ORDER_HEADERS.length)).getValues();
-  var dataSince = '';
-  var dataUntil = '';
+  // 날짜 칸만 먼저 읽어 기간에 걸친 줄만 읽는다. 쓰는 칸은 A~M (날짜 · 주문번호 · 상품번호 · 코드 · 이름 · 수량 · 금액 · 상태)
+  var span = cafe24Span_(sheet, since, until);
+  var dataSince = span.dataSince;
+  var dataUntil = span.dataUntil;
+  var grid = span.first < 0 ? [] : sheet.getRange(span.first + 2, 1, span.last - span.first + 1,
+    Math.min(13, CAFE24_ORDER_HEADERS.length)).getValues();
   var orders = {};        // 정상 주문번호
   var cancels = {};       // 취소 · 반품 주문번호
   var total = { orders: 0, qty: 0, amount: 0, cancelOrders: 0, cancelQty: 0 };
@@ -12271,10 +12273,7 @@ function cafe24LookupRun_(payload, part) {
 
   grid.forEach(function (line) {
     var day = naverDay_(line[0]);
-    if (!day) return;
-    if (!dataSince || day < dataSince) dataSince = day;
-    if (!dataUntil || day > dataUntil) dataUntil = day;
-    if (day < since || day > until) return;
+    if (!day || day < since || day > until) return;
 
     var number = String(line[5] || '').trim();
     var name = String(line[7] || '').trim();
@@ -12433,6 +12432,10 @@ function cafe24CaAppend_(payload) {
       });
       sheet.getRange(sheet.getLastRow() + 1, 1, grid.length, CAFE24_CA_HEADERS.length).setValues(grid);
     }
+    // 날짜 차례로 둔다 — 카페24 결과가 기간에 걸친 줄만 읽을 수 있게 (cafe24Span_)
+    if (sheet.getLastRow() > 2) {
+      sheet.getRange(2, 1, sheet.getLastRow() - 1, CAFE24_CA_HEADERS.length).sort(1);
+    }
     PropertiesService.getScriptProperties().setProperty('CAFE24_CA_LAST_RUN', new Date().toISOString());
     return { ok: true, added: rows.length, removed: removed };
   } finally {
@@ -12470,12 +12473,13 @@ function cafe24LookupCa_(book, since, until) {
   out.loaded = true;
 
   var groups = {};
-  sheet.getRange(2, 1, sheet.getLastRow() - 1, 11).getValues().forEach(function (line) {
+  var span = cafe24Span_(sheet, since, until);
+  out.dataSince = span.dataSince;
+  out.dataUntil = span.dataUntil;
+  (span.first < 0 ? [] : sheet.getRange(span.first + 2, 1, span.last - span.first + 1, 11).getValues())
+    .forEach(function (line) {
     var day = naverDay_(line[0]);
-    if (!day) return;
-    if (!out.dataSince || day < out.dataSince) out.dataSince = day;
-    if (!out.dataUntil || day > out.dataUntil) out.dataUntil = day;
-    if (day < since || day > until) return;
+    if (!day || day < since || day > until) return;
     var tag = { channel: String(line[1] || ''), medium: String(line[3] || ''), campaign: String(line[4] || ''),
       content: String(line[5] || ''), term: String(line[6] || '') };
     var key = [tag.channel, tag.medium, tag.campaign, tag.content, tag.term].join('|');
@@ -12497,6 +12501,26 @@ function cafe24LookupCa_(book, since, until) {
     .sort(function (a, b) { return b.orders - a.orders || b.amount - a.amount || b.inflow - a.inflow; });
   out.groupCount = list.length;
   out.groups = list.slice(0, CAFE24_CA_GROUPS);
+  return out;
+}
+
+/* 12/11 속도: 날짜 칸(A) 하나만 읽어 기간에 걸친 첫 줄 · 끝 줄을 찾는다.
+   카페24주문 · 카페24UTM30일 탭은 날짜 차례로 쌓이므로 그 사이만 읽으면 된다
+   (차례가 섞여 있어도 첫 · 끝 사이를 읽고 줄마다 날짜를 다시 보니 숫자는 맞다). */
+function cafe24Span_(sheet, since, until) {
+  var out = { first: -1, last: -1, dataSince: '', dataUntil: '' };
+  var count = sheet.getLastRow() - 1;
+  if (count < 1) return out;
+  var days = sheet.getRange(2, 1, count, 1).getValues();
+  for (var i = 0; i < days.length; i += 1) {
+    var day = naverDay_(days[i][0]);
+    if (!day) continue;
+    if (!out.dataSince || day < out.dataSince) out.dataSince = day;
+    if (!out.dataUntil || day > out.dataUntil) out.dataUntil = day;
+    if (day < since || day > until) continue;
+    if (out.first < 0) out.first = i;
+    out.last = i;
+  }
   return out;
 }
 
