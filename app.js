@@ -22226,7 +22226,7 @@ if (personalLjm) {
 
   // ── 묶기 ──────────────────────────────────────────────────────────
   const emptySum = () => ({ spend: 0, impressions: 0, clicks: 0, linkClicks: 0, purchase: 0, revenue: 0,
-    orders: 0, qty: 0, amount: 0, cancelOrders: 0, cancelQty: 0 });
+    orders: 0, qty: 0, amount: 0, cancelOrders: 0, cancelQty: 0, inflow: 0, caOrders: 0 });
   const addMeta = (sum, row) => {
     ['spend', 'impressions', 'clicks', 'linkClicks', 'purchase', 'revenue'].forEach((key) => {
       sum[key] += Number(row[key]) || 0;
@@ -22234,7 +22234,7 @@ if (personalLjm) {
     return sum;
   };
   const addCafe = (sum, row) => {
-    ['orders', 'qty', 'amount', 'cancelOrders', 'cancelQty'].forEach((key) => { sum[key] += Number(row[key]) || 0; });
+    ['orders', 'qty', 'amount', 'cancelOrders', 'cancelQty', 'inflow', 'caOrders'].forEach((key) => { sum[key] += Number(row[key]) || 0; });
     return sum;
   };
   // 주는 월요일에 시작한다. 날짜는 글자 그대로 다룬다 (시간대에 밀리지 않게 UTC 로 센다)
@@ -22270,11 +22270,13 @@ if (personalLjm) {
     }
     return out;
   };
+  // 카페24 주문 줄 + 애널리틱스 유입수 줄 (유입수는 광고명이 utm_content 인 줄만 — Code.gs secretInflow_)
+  const cafeRows = () => ((data.cafe24 && data.cafe24.days) || []).concat(((data.cafe24 && data.cafe24.inflow && data.cafe24.inflow.days) || []));
   const periods = () => {
     const map = {};
     allBuckets().forEach((key) => { map[key] = emptySum(); });
     (data.meta || []).forEach((row) => { const key = bucketOf(row.day); if (map[key]) addMeta(map[key], row); });
-    ((data.cafe24 && data.cafe24.days) || []).forEach((row) => {
+    cafeRows().forEach((row) => {
       const key = bucketOf(row.day);
       if (map[key]) addCafe(map[key], row);
     });
@@ -22283,7 +22285,7 @@ if (personalLjm) {
   const total = () => {
     const sum = emptySum();
     (data.meta || []).forEach((row) => addMeta(sum, row));
-    ((data.cafe24 && data.cafe24.days) || []).forEach((row) => addCafe(sum, row));
+    cafeRows().forEach((row) => addCafe(sum, row));
     return sum;
   };
   const adsets = () => {
@@ -22323,6 +22325,9 @@ if (personalLjm) {
     { key: 'amount', name: '카페24 매출', cafe: true, cell: (s) => (s.amount ? won(s.amount) : dash), value: (s) => s.amount, fmt: won },
     { key: 'shopRoas', name: '자사몰 ROAS', cafe: true, cell: (s) => blank(perfRatio(s.amount, s.spend), perfRoas),
       value: (s) => perfRatio(s.amount, s.spend) || 0, fmt: perfRoas },
+    { key: 'inflow', name: '카페24 유입', cafe: true, cell: (s) => num(s.inflow), value: (s) => s.inflow, fmt: num },
+    { key: 'shopCvr', name: '카페24 CVR', cafe: true, cell: (s) => blank(perfRatio(s.orders, s.inflow), perfPercent),
+      value: (s) => perfRatio(s.orders, s.inflow) || 0, fmt: perfPercent },
   ];
   const META_ONLY = METRICS.filter((one) => !one.cafe);
   const metricOf = () => METRICS.find((one) => one.key === metric) || METRICS[0];
@@ -22334,7 +22339,15 @@ if (personalLjm) {
   /* 종합결과 (12/11 요청 차례):
        광고비 · 메타 구매전환값 · 메타 구매수 · 메타 ROAS · 메타 CPS · 메타 CVR
        카페24 매출 · 카페24 구매수 · 카페24 ROAS · 카페24 CPS · 카페24 CVR
-     카페24 구매수 = 정상 주문 건수. CVR 분모는 둘 다 메타 링크클릭이다 (카페24 는 상품별 방문수가 없다). */
+     카페24 구매수 = 정상 주문 건수. 카페24 CVR 분모는 카페24 애널리틱스 유입수다 (12/11) —
+     이 광고세트들의 광고명이 utm_content 인 유입만 센다. */
+  const inflowHint = (s) => {
+    const info = (data.cafe24 && data.cafe24.inflow) || {};
+    if (info.error) return `유입수를 못 읽음 — ${escape(info.error)}`;
+    return `카페24 구매수 ÷ 애널리틱스 유입 ${num(s.inflow)}`
+      + (s.caOrders ? ` · 애널리틱스 구매 ${num(s.caOrders)}건` : '')
+      + (info.dataUntil ? ` · ${escape(info.dataUntil.slice(5).replace('-', '/'))}까지 적재` : '');
+  };
   const wholeBox = () => {
     const s = total();
     return `<div class="bg-stats er-hero">
@@ -22350,7 +22363,7 @@ if (personalLjm) {
       ${statBox('카페24 구매수', num(s.orders), `정상 주문 · ${num(s.qty)}개${s.cancelOrders ? ` · 취소·반품 ${num(s.cancelOrders)}건 따로` : ''}`)}
       ${statBox('카페24 ROAS', blank(perfRatio(s.amount, s.spend), perfRoas), '카페24 매출 ÷ 광고비')}
       ${statBox('카페24 CPS', blank(perfRatio(s.spend, s.orders), won), '광고비 ÷ 카페24 구매수')}
-      ${statBox('카페24 CVR', blank(perfRatio(s.orders, s.linkClicks), perfPercent), '카페24 구매수 ÷ 메타 링크클릭')}
+      ${statBox('카페24 CVR', blank(perfRatio(s.orders, s.inflow), perfPercent), inflowHint(s))}
     </div>`;
   };
 
@@ -22402,7 +22415,7 @@ if (personalLjm) {
       if (order.length > 1200) break;
     }
     (data.meta || []).forEach((row) => { if (days[row.day]) addMeta(days[row.day], row); });
-    ((data.cafe24 && data.cafe24.days) || []).forEach((row) => { if (days[row.day]) addCafe(days[row.day], row); });
+    cafeRows().forEach((row) => { if (days[row.day]) addCafe(days[row.day], row); });
     const groups = {};
     const keys = [];
     order.forEach((ymd) => {

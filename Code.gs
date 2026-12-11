@@ -3018,7 +3018,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-7';
+var META_MAKE_BUILD = '12/11-8';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12613,11 +12613,59 @@ function secretTrack_(payload) {
     return one;
   }).sort(function (a, b) { return a.day < b.day ? -1 : (a.day > b.day ? 1 : 0); });
 
+  var cafe = secretCafe24Days_(since, until, product);
+  // 카페24 애널리틱스 유입수 — 이 광고세트들의 광고명이 utm_content 인 줄만 (12/11)
+  try {
+    cafe.inflow = secretInflow_(account, days, since, until);
+  } catch (error) {
+    cafe.inflow = { days: [], ads: 0, error: String((error && error.message) || error) };
+  }
   var result = { ok: true, account: account, since: since, until: until,
     campaignWord: campaignWord, adsetWords: adsetWords, product: product,
-    meta: days, cafe24: secretCafe24Days_(since, until, product), fetchedAt: new Date().toISOString() };
+    meta: days, cafe24: cafe, fetchedAt: new Date().toISOString() };
   cachePut_(cache, key, JSON.stringify(result), days.length ? 600 : 30);
   return result;
+}
+
+/* 카페24 애널리틱스(카페24UTM30일 탭)의 유입수를 날짜별로 센다 (12/11).
+   메타 광고 링크의 utm_content 는 광고명이다. 그래서 고른 광고세트의 광고명을 메타에서 받아
+   그 이름이 콘텐츠 칸과 똑같은 줄만 더한다 (대소문자 · 앞뒤 띄어쓰기는 무시).
+   함께 오는 구매건수 · 매출액은 애널리틱스가 30일 기여로 센 값이다. */
+function secretInflow_(account, days, since, until) {
+  var out = { days: [], ads: 0, lastRun: cafe24Prop_('CAFE24_CA_LAST_RUN'), dataSince: '', dataUntil: '' };
+  var ids = [];
+  days.forEach(function (row) { if (row.adsetId && ids.indexOf(row.adsetId) < 0) ids.push(row.adsetId); });
+  if (!ids.length) return out;
+  var names = {};
+  for (var at = 0; at < ids.length; at += 20) {
+    graphAll_('/' + account + '/insights', {
+      level: 'ad', fields: 'ad_name,adset_id', limit: 500,
+      time_range: JSON.stringify({ since: since, until: until }),
+      filtering: JSON.stringify([{ field: 'adset.id', operator: 'IN', value: ids.slice(at, at + 20) }])
+    }, 10).forEach(function (row) {
+      var name = String(row.ad_name || '').trim().toLowerCase();
+      if (name) names[name] = true;
+    });
+  }
+  out.ads = Object.keys(names).length;
+  var sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(CAFE24_CA_SHEET);
+  if (!out.ads || !sheet || sheet.getLastRow() < 2) return out;
+  var span = cafe24Span_(sheet, since, until);
+  out.dataSince = span.dataSince;
+  out.dataUntil = span.dataUntil;
+  if (span.first < 0) return out;
+  var byDay = {};
+  sheet.getRange(span.first + 2, 1, span.last - span.first + 1, 11).getValues().forEach(function (line) {
+    var day = naverDay_(line[0]);
+    if (!day || day < since || day > until) return;
+    if (!names[String(line[5] || '').trim().toLowerCase()]) return;
+    if (!byDay[day]) byDay[day] = { day: day, inflow: 0, caOrders: 0, caAmount: 0 };
+    byDay[day].inflow += Number(line[10]) || 0;
+    byDay[day].caOrders += Number(line[9]) || 0;
+    byDay[day].caAmount += Number(line[7]) || 0;
+  });
+  out.days = Object.keys(byDay).sort().map(function (day) { return byDay[day]; });
+  return out;
 }
 
 // 카페24주문 탭 — 상품명 · 상품코드에 product 가 든 주문(또는 상품번호가 같은 주문)을 날짜별로 센다.
