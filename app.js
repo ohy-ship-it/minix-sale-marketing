@@ -22414,7 +22414,10 @@ if (personalLjm) {
     const fit = rows.length <= DAY_PAGE;
     const band = fit ? (960 - left * 2) / rows.length : 76;
     const width = fit ? 960 : Math.max(960, left * 2 + band * rows.length);
-    const top = 40;
+    // 막대 위에 값을 짧게 적는다 (12/11) — 월별처럼 값이 비슷하면 높이만으로는 차이가 안 보여서
+    const label = fit && rows.length <= DAY_PAGE;
+    const top = label ? 54 : 40;
+    const short = (v) => (v >= 1e8 ? `${(v / 1e8).toFixed(1)}억` : v >= 1e4 ? `${Math.round(v / 1e4).toLocaleString('ko-KR')}만` : Math.round(v).toLocaleString('ko-KR'));
     const plot = 160;
     const foot = 28;
     const bar = fit ? Math.min(40, Math.max(13, Math.round(band * 0.16))) : 13;
@@ -22431,7 +22434,9 @@ if (personalLjm) {
       const bars = SERIES.map((one, k) => {
         const value = one.value(s);
         const size = value > 0 ? Math.max(2, Math.round((value / peaks[k]) * plot)) : 0;
-        return size ? `<path d="${vizCapPath(x0 + k * (bar + gap), top + plot - size, bar, size)}" fill="${one.color}"></path>` : '';
+        if (!size) return '';
+        const path = `<path d="${vizCapPath(x0 + k * (bar + gap), top + plot - size, bar, size)}" fill="${one.color}"></path>`;
+        return label ? path + vizText(x0 + k * (bar + gap) + bar / 2, top + plot - size - 3, short(value), { size: Math.min(10, Math.max(8, bar * 0.36)) }) : path;
       }).join('');
       const mid = left + i * band + band / 2;
       return `<g><title>${escape(tip)}</title>
