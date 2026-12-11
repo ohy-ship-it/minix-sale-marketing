@@ -2363,3 +2363,9 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-arrow:hover:not(:disabled){background:#f3f4f6}
 .ljm-arrow:disabled{opacity:.3;cursor:default}
 .ljm-arrow svg{width:18px;height:18px}
+/* 이정민 — 광고세트 안의 소재 줄 · 펼친 소재 카드 (12/11) */
+.ljm-ad>td:first-child{padding-left:26px}
+.ljm-ad td.er-name{white-space:normal}
+.ljm-thumb{width:30px;height:30px;object-fit:cover;border-radius:4px;vertical-align:middle;margin:0 6px 0 2px}
+.ljm-adcard>td{background:#f8fafc;padding:12px 14px}
+.ljm-adcard .creative-grid{margin:0}

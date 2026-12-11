@@ -22219,6 +22219,20 @@ if (personalLjm) {
   let ads = { status: 'idle', rows: [], error: '', key: '' };
   let started = false;
   const openRows = {};   // 열어 둔 묶음 줄 ('단위|열쇠')
+  const openSets = {};   // 광고세트별 표에서 열어 둔 광고세트 (그 안의 소재 줄이 보인다)
+  let openAd = '';       // 소재 줄을 눌러 카드로 펼친 소재
+  /* 소재 상세 — 소재별 결과의 [상세] 와 같은 것 (게재지면 · 연령대 · 성별 …).
+     고른 쪼개기는 소재별 결과와 같은 자리에 기억해 두어 두 화면이 같은 눈으로 보인다. */
+  const BRK = ['placement', 'age', 'gender', 'ageGender', 'region'];
+  const brkPicked = () => {
+    try {
+      const kept = JSON.parse(window.localStorage.getItem('minix-creative-breakdown') || '[]');
+      return Array.isArray(kept) ? kept.filter((one) => BRK.indexOf(one) >= 0) : [];
+    } catch (ignore) { return []; }
+  };
+  const noDet = () => ({ id: '', where: '', picked: brkPicked(), data: {}, status: {}, error: {}, metric: 'linkClicks', table: false });
+  let det = noDet();
+  const detKept = new Map();
 
   const save = () => {
     try {
@@ -22396,14 +22410,16 @@ if (personalLjm) {
     const at = paged ? Math.min(Math.max(dayAt === null ? lastAt : dayAt, 0), lastAt) : 0;
     const rows = paged ? allRows.slice(at, at + DAY_PAGE) : allRows;
     const left = 8;
-    const band = paged ? (960 - left * 2) / DAY_PAGE : 76;
-    const width = paged ? 960 : Math.max(960, left * 2 + band * rows.length);
+    // 7칸 이하로 보일 때는 (화살표로 넘기든, 기간이 짧든) 그 칸 수로 너비를 고르게 나눈다 (12/11)
+    const fit = rows.length <= DAY_PAGE;
+    const band = fit ? (960 - left * 2) / rows.length : 76;
+    const width = fit ? 960 : Math.max(960, left * 2 + band * rows.length);
     const top = 40;
     const plot = 160;
     const foot = 28;
-    const bar = paged ? 22 : 13;
-    const gap = paged ? 3 : 2;
-    const big = paged ? 1.15 : 1;
+    const bar = fit ? Math.min(40, Math.max(13, Math.round(band * 0.16))) : 13;
+    const gap = fit ? Math.max(2, Math.round(bar * 0.14)) : 2;
+    const big = fit ? 1.15 : 1;
     const groupWidth = SERIES.length * bar + (SERIES.length - 1) * gap;
     const marks = rows.map((row, i) => {
       const s = row.sum;
@@ -22423,7 +22439,7 @@ if (personalLjm) {
         ${bars}
         ${vizText(mid, 14, `ROAS ${roas === null ? '—' : perfRoas(roas)}`, { fill: VIZ_INK, size: 9.5 * big })}
         ${vizText(mid, 29, `CPS ${cps === null ? '—' : won(cps)}`, { size: 9 * big })}
-        ${vizText(mid, top + plot + 16, paged ? row.name : row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 * big })}</g>`;
+        ${vizText(mid, top + plot + 16, fit ? row.name : row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 * big })}</g>`;
     }).join('');
     return `<div class="viz-card">
       <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대에 마우스를 올리면 값이 보입니다</small></h4>
@@ -22436,6 +22452,9 @@ if (personalLjm) {
         <button type="button" class="ljm-arrow" data-ljm="dayNext" aria-label="다음"${at >= lastAt ? ' disabled' : ''}><i data-lucide="chevron-right"></i></button>
       </div>
       <p class="perf-note" style="text-align:center;margin:2px 0 0">${escape(rows[0].name.split(' ~ ')[0])} ~ ${escape(rows[rows.length - 1].name.split(' ~ ').pop())} · ${at + 1}–${at + rows.length} / ${allRows.length}${unit === 'week' ? '주' : '일'}</p>`
+    : fit ? `<svg class="viz" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이">
+        <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
+        ${marks}</svg>`
     : `<div class="ljm-chart-scroll"><svg class="viz" width="${width}" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이" style="max-width:none">
         <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
         ${marks}</svg></div>`}
@@ -22494,12 +22513,36 @@ if (personalLjm) {
   const adsetTable = () => {
     const list = adsets();
     if (!list.length) return '<p class="perf-note">이 기간에 돈을 쓴 비밀특가 광고세트가 없습니다.</p>';
-    return `<div class="tool-table-wrap"><table class="tool-table er-split">
+    const span = META_ONLY.length + 2;
+    const ready = ads.status === 'ready' && ads.key === adsKey();
+    const inner = (set) => {
+      if (!ready) {
+        return `<tr class="ljm-day"><td colspan="${span}">${ads.status === 'error' && ads.key === adsKey()
+          ? `<span class="perf-detail-note is-error">소재를 불러오지 못했습니다 — ${escape(ads.error)}</span>`
+          : '<span class="tool-blank">소재를 불러오는 중…</span>'}</td></tr>`;
+      }
+      const mine = sortedAds().filter((ad) => String(ad.adsetId) === String(set.id));
+      if (!mine.length) return `<tr class="ljm-day"><td colspan="${span}"><span class="tool-blank">이 기간에 집행된 소재가 없습니다.</span></td></tr>`;
+      return mine.map((ad) => {
+        const open = openAd === String(ad.id);
+        return `<tr class="er-row ljm-row ljm-ad${open ? ' is-open' : ''}" data-ljm="adOpen" data-id="${escape(ad.id)}">
+          <td class="er-name"><i data-lucide="chevron-right"></i>${ad.thumbnail ? `<img class="ljm-thumb" src="${escape(ad.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}${escape(ad.name)}</td>
+          <td>${ad.active ? '<span class="tool-blank">게재중</span>' : ''} <small class="tool-blank">${ad.video ? '동영상' : '이미지'}</small></td>
+          ${META_ONLY.map((one) => `<td class="perf-num">${one.cell(ad)}</td>`).join('')}</tr>
+          ${open ? `<tr class="ljm-adcard"><td colspan="${span}"><div class="creative-grid">${adCard(ad, 'set')}${det.id === String(ad.id) && det.where === 'set' ? detPanel(ad) : ''}</div></td></tr>` : ''}`;
+      }).join('');
+    };
+    return `<p class="perf-note">광고세트 줄을 누르면 그 안의 소재가, 소재 줄을 누르면 발행 소재 카드가 나옵니다.</p>
+      <div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
       <thead><tr><th>광고세트</th><th>집행일</th>${META_ONLY.map((one) => `<th class="perf-num">${escape(one.name)}</th>`).join('')}</tr></thead>
-      <tbody>${list.map((row) => `<tr>
-        <td><b>${escape(row.name)}</b><br><small class="tool-blank">${escape(row.campaign)}</small></td>
+      <tbody>${list.map((row) => {
+    const open = Boolean(openSets[row.id]);
+    return `<tr class="er-row ljm-row${open ? ' is-open' : ''}" data-ljm="setToggle" data-id="${escape(row.id)}">
+        <td class="er-name"><i data-lucide="chevron-right"></i><span><b>${escape(row.name)}</b><br><small class="tool-blank">${escape(row.campaign)}</small></span></td>
         <td>${escape(row.first.slice(5).replace('-', '/'))} ~ ${escape(row.last.slice(5).replace('-', '/'))}</td>
-        ${META_ONLY.map((one) => `<td class="perf-num">${one.cell(row.sum)}</td>`).join('')}</tr>`).join('')}</tbody>
+        ${META_ONLY.map((one) => `<td class="perf-num">${one.cell(row.sum)}</td>`).join('')}</tr>
+        ${open ? inner(row) : ''}`;
+  }).join('')}</tbody>
     </table></div>`;
   };
 
@@ -22524,8 +22567,9 @@ if (personalLjm) {
     });
   };
   const metricRow = (label, value) => `<div><small>${label}</small><b>${value}</b></div>`;
-  const adCard = (row) => {
+  const adCard = (row, where) => {
     const video = Boolean(row.video);
+    const on = det.id === String(row.id) && det.where === where;
     return `<article class="creative-card">
       <div class="creative-shot">
         ${row.thumbnail
@@ -22554,8 +22598,108 @@ if (personalLjm) {
           ${metricRow('ROAS', blank(perfRatio(row.revenue, row.spend), perfRoas))}
           ${row.watch ? metricRow('평균재생', `${(Number(row.watch) || 0).toFixed(1)}초`) : ''}
         </div>
+        <button type="button" class="creative-detail-btn${on ? ' is-on' : ''}" data-ljm="adDetail"
+          data-id="${escape(row.id)}" data-where="${where}">상세</button>
       </div>
     </article>`;
+  };
+
+  // ── 소재 상세 — 소재별 결과의 [상세] 와 같은 모양 · 같은 숫자 (metaBreakdown) ──
+  const DET_METRICS = PERF_METRICS.map(([key, name]) => [key, key === 'linkClicks' ? '링크 클릭' : name]);
+  const detName = () => (DET_METRICS.find(([key]) => key === det.metric) || ['', ''])[1];
+  const detOf = (row) => Number(row[det.metric] || 0);
+  const detText = (value) => (det.metric === 'spend' || det.metric === 'revenue' ? won(value) : num(value));
+  const detOrder = (key, rows) => (key === 'age' || key === 'ageGender'
+    ? rows.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))) : rows);
+  const detChart = (key, rows) => {
+    const title = `${PERF_BREAKDOWNS[key]}별 ${detName()}`;
+    if (key === 'ageGender') {
+      const names = [];
+      rows.forEach((row) => { const one = perfLabel(row.series); if (names.indexOf(one) < 0) names.push(one); });
+      names.sort((a, b) => a.localeCompare(b));
+      const groups = [];
+      rows.forEach((row) => {
+        let group = groups.find((one) => one.name === perfLabel(row.name));
+        if (!group) { group = { name: perfLabel(row.name), values: {}, total: 0 }; groups.push(group); }
+        const value = detOf(row);
+        group.values[perfLabel(row.series)] = (group.values[perfLabel(row.series)] || 0) + value;
+        group.total += value;
+      });
+      return vizLegend(names) + vizStacks(groups.filter((group) => group.total > 0), names, detText, title);
+    }
+    const parts = rows.map((row) => ({ name: perfLabel(row.name), value: detOf(row) })).filter((row) => row.value > 0);
+    if (!parts.length) return '';
+    if (key === 'gender') {
+      const fixed = parts.slice().sort((a, b) => a.name.localeCompare(b.name));
+      return vizLegend(fixed.map((part) => part.name)) + vizShare(fixed, detText, title);
+    }
+    if (key === 'age') return vizColumns(parts, detText, title);
+    return vizBars(parts, detText, title);
+  };
+  const detTable = (key, rows) => `<div class="tool-table-wrap"><table class="tool-table perf-table perf-sub">
+    <thead><tr><th>${PERF_BREAKDOWNS[key]}</th>${DET_METRICS.map(([, name]) => `<th class="perf-num">${name}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((row) => `<tr>
+      <td class="perf-name"><span>${escape(perfLabel(row.name))}${row.series ? ` · ${escape(perfLabel(row.series))}` : ''}</span></td>
+      ${DET_METRICS.map(([mk]) => `<td class="perf-num">${mk === 'spend' || mk === 'revenue' ? won(row[mk] || 0) : num(row[mk] || 0)}</td>`).join('')}
+    </tr>`).join('')}</tbody></table></div>`;
+  const detCard = (key) => {
+    if (det.status[key] === 'loading') return `<p class="perf-detail-note">${PERF_BREAKDOWNS[key]} 불러오는 중…</p>`;
+    if (det.status[key] === 'error') return `<p class="perf-detail-note is-error">${PERF_BREAKDOWNS[key]} — ${escape(det.error[key] || '')}</p>`;
+    const rows = detOrder(key, det.data[key] || []);
+    if (!rows.length) return `<p class="perf-detail-note">${PERF_BREAKDOWNS[key]} — 나온 값이 없습니다.</p>`;
+    return `<div class="viz-card"><h4>${PERF_BREAKDOWNS[key]}<small>${escape(detName())}</small></h4>
+      ${det.table ? detTable(key, rows) : detChart(key, rows)}</div>`;
+  };
+  const PLAYS = [['p25', '25%'], ['p50', '50%'], ['p75', '75%'], ['p100', '100%']];
+  const playsCard = (row) => {
+    if (!row.plays && !row.watch) return '';
+    const parts = row.plays ? PLAYS.map(([key, name]) => ({ name, value: Number(row.plays[key]) || 0 })).filter((one) => one.value > 0) : [];
+    return `<div class="viz-card"><h4>동영상 재생 유지<small>평균 ${row.watch ? `${(Number(row.watch) || 0).toFixed(1)}초` : '—'}</small></h4>
+      ${parts.length ? vizColumns(parts, num, '재생 지점별 도달 수')
+    : '<p class="perf-detail-note">지점별 재생 수가 오지 않았습니다 (이미지 소재이거나 아직 집계 전입니다).</p>'}</div>`;
+  };
+  const detPanel = (row) => `<div class="creative-detail">
+      <div class="perf-detail-picks">
+        ${BRK.map((key) => `<label class="perf-check"><input type="checkbox" data-ljm="brk" data-breakdown="${key}"${det.picked.indexOf(key) >= 0 ? ' checked' : ''}>${PERF_BREAKDOWNS[key]}</label>`).join('')}
+        <small>${escape(row.name)} 안을 쪼개서 봅니다.</small>
+      </div>
+      ${det.picked.length ? `<div class="perf-detail-picks">
+        <span class="perf-chips">${DET_METRICS.map(([key, name]) => `<button type="button" class="perf-chip${det.metric === key ? ' is-on' : ''}" data-ljm="brkMetric" data-metric="${key}">${name}</button>`).join('')}</span>
+        <label class="perf-check"><input type="checkbox" data-ljm="brkTable"${det.table ? ' checked' : ''}>표로 보기</label>
+      </div>` : ''}
+      ${det.picked.map(detCard).join('')}
+      ${playsCard(row)}
+    </div>`;
+  const detSlot = (id, key) => [id, key, since, until].join('|');
+  const loadDet = (id, keys) => {
+    const need = [];
+    keys.forEach((key) => {
+      const kept = detKept.get(detSlot(id, key));
+      if (kept) { det.data[key] = kept; det.status[key] = 'ready'; return; }
+      det.status[key] = 'loading';
+      need.push(key);
+    });
+    render();
+    if (!need.length) return;
+    askSheet({ action: 'metaBreakdown', account: ACCOUNT, adset: id, since, until,
+      breakdown: need[0], breakdowns: need.join(',') })
+      .then((got) => {
+        if (det.id !== id) return;
+        const sets = got.sets || { [need[0]]: got.rows || [] };
+        need.forEach((key) => {
+          if (!sets[key]) return;
+          det.data[key] = sets[key];
+          det.status[key] = 'ready';
+          detKept.set(detSlot(id, key), sets[key]);
+        });
+        render();
+        if (need.length > 1) need.filter((key) => det.status[key] === 'loading').forEach((key) => loadDet(id, [key]));
+      })
+      .catch((reason) => {
+        if (det.id !== id) return;
+        need.forEach((key) => { det.status[key] = 'error'; det.error[key] = reason.message; });
+        render();
+      });
   };
   const adsKey = () => `${since}|${until}|${adsets().map((one) => one.id).join(',')}`;
   const adsBlock = () => {
@@ -22573,7 +22717,8 @@ if (personalLjm) {
         </label>
         <button type="button" class="tool-copy-all" data-ljm="adsRedo"><i data-lucide="refresh-cw"></i>다시 묻기</button>
       </div>
-      <div class="creative-grid">${sortedAds().map(adCard).join('')}</div>`;
+      <div class="creative-grid">${sortedAds().map((row) => adCard(row, 'grid')
+    + (det.id === String(row.id) && det.where === 'grid' ? detPanel(row) : '')).join('')}</div>`;
   };
 
   // 오른쪽에 카페24 상품 · 그 밑에 시작 · 끝 일자 (12/11)
@@ -22689,6 +22834,24 @@ if (personalLjm) {
       dayAt = Math.min(Math.max(now + (what === 'dayNext' ? DAY_PAGE : -DAY_PAGE), 0), lastAt);
       render();
     }
+    else if (what === 'setToggle') {
+      const id = hit.dataset.id;
+      if (openSets[id]) delete openSets[id]; else openSets[id] = true;
+      // 소재를 아직 안 받았으면 이때 받는다
+      if (openSets[id] && !(ads.key === adsKey() && (ads.status === 'ready' || ads.status === 'loading'))) loadAds(false);
+      else render();
+    } else if (what === 'adOpen') {
+      openAd = openAd === hit.dataset.id ? '' : hit.dataset.id;
+      render();
+    } else if (what === 'adDetail') {
+      const id = hit.dataset.id;
+      const where = hit.dataset.where;
+      if (det.id === id && det.where === where) { det = noDet(); render(); return; }
+      const keep = { picked: det.picked.slice(), metric: det.metric, table: det.table };
+      det = noDet();
+      Object.assign(det, keep, { id, where });
+      loadDet(id, det.picked);
+    } else if (what === 'brkMetric') { det.metric = hit.dataset.metric; render(); }
     else if (what === 'ads') loadAds(false);
     else if (what === 'adsRedo') loadAds(true);
     else if (what === 'toggle') {
@@ -22705,6 +22868,14 @@ if (personalLjm) {
     else if (what === 'until') { until = hit.value; load(); }
     else if (what === 'product') { product = hit.value.trim(); load(); }
     else if (what === 'adSort') { adSort = hit.value; save(); render(); }
+    else if (what === 'brkTable') { det.table = hit.checked; render(); }
+    else if (what === 'brk') {
+      const key = hit.dataset.breakdown;
+      const at = det.picked.indexOf(key);
+      if (at >= 0) det.picked.splice(at, 1); else det.picked.push(key);
+      try { window.localStorage.setItem('minix-creative-breakdown', JSON.stringify(det.picked)); } catch (ignore) { /* 거들기다 */ }
+      if (at < 0 && !det.data[key]) loadDet(det.id, [key]); else render();
+    }
   });
 
   const openOnce = () => {
