@@ -2590,6 +2590,8 @@ function handleAction_(payload) {
     if (payload.action === 'cafe24CaAppend') return cafe24CaAppend_(payload);
     // 카페24 30일 적재가 멈췄는지만 가볍게 — naverFresh 처럼 화면이 팝업을 띄울지 가린다
     if (payload.action === 'cafe24Fresh') return cafe24Fresh_();
+    // 개인프로젝트 · 이정민 — 비밀특가 광고세트 일별 추이 (메타 + 카페24)
+    if (payload.action === 'secretTrack') return secretTrack_(payload);
     return { ok: false, error: '모르는 요청입니다: ' + payload.action };
   } catch (error) {
     return { ok: false, error: String(error && error.message ? error.message : error) };
@@ -3016,7 +3018,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-3';
+var META_MAKE_BUILD = '12/11-4';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12525,3 +12527,121 @@ function cafe24Span_(sheet, since, until) {
 }
 
 var SHEET_URL_ = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/edit';
+
+// ── 개인프로젝트 · 이정민 — 광고소재 트래킹 (12/11) ─────────────────────
+// 미닉스 메타 계정에서 캠페인 이름에 campaignWord(기본 '플렌더')가 들어 있고
+// 광고세트 이름에 adsetWords(기본 '비밀특가' · 'secret') 중 하나가 든 광고세트를
+// **날짜별로** 받는다 (time_increment=1). 같은 기간 카페24주문 탭에서 상품 이름에
+// product(기본 '플렌더')가 든 주문을 날짜별로 센다. 일 · 주 · 월로 묶는 것은 화면이 한다.
+var SECRET_TRACK_ACCOUNT = 'act_370223898721955';
+
+function secretTrack_(payload) {
+  var since = String((payload && payload.since) || '').slice(0, 10);
+  var until = String((payload && payload.until) || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !/^\d{4}-\d{2}-\d{2}$/.test(until)) {
+    throw new Error('조회 기간이 올바르지 않습니다.');
+  }
+  if (since > until) throw new Error('시작일이 종료일보다 뒤입니다.');
+  var account = String((payload && payload.account) || SECRET_TRACK_ACCOUNT);
+  if (account.indexOf('act_') !== 0) account = 'act_' + account;
+  var campaignWord = String((payload && payload.campaignWord) || '플렌더').trim();
+  var adsetWords = ((payload && payload.adsetWords) || ['비밀특가', 'secret'])
+    .map(function (one) { return String(one || '').toLowerCase().replace(/\s+/g, ''); })
+    .filter(function (one) { return !!one; });
+  var product = String((payload && payload.product) || '플렌더');
+
+  var cache = CacheService.getScriptCache();
+  var key = 'secret|' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+    [account, since, until, campaignWord, adsetWords.join(','), product, cafe24Prop_('CAFE24_LAST_RUN'),
+      META_MAKE_BUILD].join('|'), Utilities.Charset.UTF_8));
+  if (!payload.refresh) {
+    var hit = cacheGet_(cache, key);
+    if (hit) {
+      var old = JSON.parse(hit);
+      old.cached = true;
+      return old;
+    }
+  }
+
+  META_TOKEN_ACCOUNT = account.replace(/^act_/, '');
+  var ask = {
+    level: 'adset',
+    fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,reach,frequency,'
+      + 'inline_link_clicks,actions,catalog_segment_actions,action_values,catalog_segment_value',
+    time_range: JSON.stringify({ since: since, until: until }),
+    time_increment: 1,
+    limit: 500,
+    use_unified_attribution_setting: 'true', action_attribution_windows: META_WINDOWS.join(',')
+  };
+  if (campaignWord) {
+    ask.filtering = JSON.stringify([{ field: 'campaign.name', operator: 'CONTAIN', value: campaignWord }]);
+  }
+  var squash = function (text) { return String(text || '').toLowerCase().replace(/\s+/g, ''); };
+  var rows = graphAll_('/' + account + '/insights', ask, 20).filter(function (row) {
+    // 거르기를 못 알아들었을 때를 대비해 캠페인 이름도 여기서 한 번 더 본다
+    if (campaignWord && squash(row.campaign_name).indexOf(squash(campaignWord)) < 0) return false;
+    var name = squash(row.adset_name);
+    return !adsetWords.length || adsetWords.some(function (one) { return name.indexOf(one) >= 0; });
+  });
+
+  var days = rows.map(function (row) {
+    var one = metrics_(row, {
+      day: String(row.date_start || '').slice(0, 10),
+      adsetId: String(row.adset_id || ''),
+      adsetName: row.adset_name || '',
+      campaignId: String(row.campaign_id || ''),
+      campaignName: row.campaign_name || ''
+    }, '');
+    delete one.windows;
+    return one;
+  }).sort(function (a, b) { return a.day < b.day ? -1 : (a.day > b.day ? 1 : 0); });
+
+  var result = { ok: true, account: account, since: since, until: until,
+    campaignWord: campaignWord, adsetWords: adsetWords, product: product,
+    meta: days, cafe24: secretCafe24Days_(since, until, product), fetchedAt: new Date().toISOString() };
+  cachePut_(cache, key, JSON.stringify(result), days.length ? 600 : 30);
+  return result;
+}
+
+// 카페24주문 탭 — 상품 이름에 product 가 든 주문을 날짜별로 센다 (정상 · 취소 따로).
+// 쉼표로 여러 말을 넣을 수 있다. 세는 법은 카페24 결과(cafe24LookupRun_)와 같다.
+function secretCafe24Days_(since, until, product) {
+  var out = { days: [], lastRun: cafe24Prop_('CAFE24_LAST_RUN'), dataSince: '', dataUntil: '', notice: '' };
+  var squash = function (text) { return String(text || '').toLowerCase().replace(/\s+/g, ''); };
+  var words = String(product || '').split(',').map(squash).filter(function (one) { return !!one; });
+  var sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(CAFE24_ORDER_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) {
+    out.notice = '카페24주문 탭이 아직 없습니다.';
+    return out;
+  }
+  var span = cafe24Span_(sheet, since, until);
+  out.dataSince = span.dataSince;
+  out.dataUntil = span.dataUntil;
+  if (span.first < 0) return out;
+  var grid = sheet.getRange(span.first + 2, 1, span.last - span.first + 1, 13).getValues();
+  var byDay = {};
+  grid.forEach(function (line) {
+    var day = naverDay_(line[0]);
+    if (!day || day < since || day > until) return;
+    var name = squash(line[7]);
+    if (words.length && !words.some(function (one) { return name.indexOf(one) >= 0; })) return;
+    if (!byDay[day]) byDay[day] = { day: day, orders: {}, qty: 0, amount: 0, cancels: {}, cancelQty: 0 };
+    var one = byDay[day];
+    var orderId = String(line[3] || '');
+    var qty = Number(line[9]) || 0;
+    if (String(line[12] || '').charAt(0) === 'N') {
+      one.orders[orderId] = true;
+      one.qty += qty;
+      one.amount += Number(line[11]) || 0;
+    } else {
+      one.cancels[orderId] = true;
+      one.cancelQty += qty;
+    }
+  });
+  out.days = Object.keys(byDay).sort().map(function (day) {
+    var one = byDay[day];
+    return { day: day, orders: Object.keys(one.orders).length, qty: one.qty, amount: one.amount,
+      cancelOrders: Object.keys(one.cancels).length, cancelQty: one.cancelQty };
+  });
+  return out;
+}

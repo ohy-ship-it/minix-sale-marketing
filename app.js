@@ -22186,3 +22186,410 @@ const gfaDemo = () => {
 window.setTimeout(gfaDemo, 600);
 // 로그인이 끝나고 화면이 자리를 잡은 뒤에 묻는다 (첫 화면 그리기와 겹치지 않게)
 window.setTimeout(gfaWatch, 4000);
+
+// ── 개인프로젝트 · 이정민 — 광고소재 트래킹 (12/11) ─────────────────────
+// 미닉스 메타 계정 · 캠페인 이름에 '플렌더' · 광고세트 이름에 '비밀특가'(또는 secret) 인
+// 광고세트를 **날짜별로** 받아(Code.gs secretTrack_) 일 · 주 · 월로 묶어 본다.
+// 같은 기간 카페24주문 탭의 '플렌더' 상품 주문도 날짜별로 함께 받는다.
+// 꾸밈은 행사별 결과(종합결과 · 표)와 같고, 발행 소재는 소재별 결과 카드와 같다.
+const personalLjm = document.querySelector('#personal-ljm');
+if (personalLjm) {
+  const escape = perfEscape;
+  const num = perfCount;
+  const won = perfMoney('KRW');
+  const dash = '<span class="tool-blank">—</span>';
+  const blank = (value, format) => (value === null ? dash : format(value));
+  const ACCOUNT = 'act_370223898721955';
+  const STORE = 'minix-ljm-track-v1';
+  const today = () => perfYmd(new Date());
+  const kept = (() => { try { return JSON.parse(window.localStorage.getItem(STORE) || '{}') || {}; } catch (ignore) { return {}; } })();
+  let since = kept.since || '2026-09-01';
+  let until = kept.until || today();
+  let product = kept.product !== undefined ? kept.product : '플렌더';
+  let unit = ['day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'day';
+  let metric = kept.metric || 'spend';
+  let adSort = kept.adSort || 'spend';
+  let status = 'idle';     // idle · loading · ready · error
+  let error = '';
+  let data = null;
+  let ads = { status: 'idle', rows: [], error: '', key: '' };
+  let started = false;
+
+  const save = () => {
+    try {
+      window.localStorage.setItem(STORE, JSON.stringify({ since, until, product, unit, metric, adSort }));
+    } catch (ignore) { /* 거들기다 */ }
+  };
+
+  // ── 묶기 ──────────────────────────────────────────────────────────
+  const emptySum = () => ({ spend: 0, impressions: 0, clicks: 0, linkClicks: 0, purchase: 0, revenue: 0,
+    orders: 0, qty: 0, amount: 0, cancelOrders: 0, cancelQty: 0 });
+  const addMeta = (sum, row) => {
+    ['spend', 'impressions', 'clicks', 'linkClicks', 'purchase', 'revenue'].forEach((key) => {
+      sum[key] += Number(row[key]) || 0;
+    });
+    return sum;
+  };
+  const addCafe = (sum, row) => {
+    ['orders', 'qty', 'amount', 'cancelOrders', 'cancelQty'].forEach((key) => { sum[key] += Number(row[key]) || 0; });
+    return sum;
+  };
+  // 주는 월요일에 시작한다. 날짜는 글자 그대로 다룬다 (시간대에 밀리지 않게 UTC 로 센다)
+  const asDate = (ymd) => new Date(`${ymd}T00:00:00Z`);
+  const ymdOf = (date) => date.toISOString().slice(0, 10);
+  const bucketOf = (ymd) => {
+    if (unit === 'month') return ymd.slice(0, 7);
+    if (unit === 'week') {
+      const at = asDate(ymd);
+      at.setUTCDate(at.getUTCDate() - ((at.getUTCDay() + 6) % 7));
+      return ymdOf(at);
+    }
+    return ymd;
+  };
+  const bucketName = (key) => {
+    if (unit === 'month') return `${key.slice(0, 4)}년 ${Number(key.slice(5, 7))}월`;
+    if (unit === 'week') {
+      const end = asDate(key);
+      end.setUTCDate(end.getUTCDate() + 6);
+      return `${key.slice(5).replace('-', '/')} ~ ${ymdOf(end).slice(5).replace('-', '/')}`;
+    }
+    const at = asDate(key);
+    return `${key.slice(5).replace('-', '/')} (${'일월화수목금토'[at.getUTCDay()]})`;
+  };
+  // 기간 안의 날을 빠짐없이 깐다 — 돈을 안 쓴 날도 0 으로 보여야 추이가 바로 읽힌다
+  const allBuckets = () => {
+    const out = [];
+    const seen = {};
+    for (let at = asDate(since); ymdOf(at) <= until; at.setUTCDate(at.getUTCDate() + 1)) {
+      const key = bucketOf(ymdOf(at));
+      if (!seen[key]) { seen[key] = true; out.push(key); }
+      if (out.length > 1200) break;
+    }
+    return out;
+  };
+  const periods = () => {
+    const map = {};
+    allBuckets().forEach((key) => { map[key] = emptySum(); });
+    (data.meta || []).forEach((row) => { const key = bucketOf(row.day); if (map[key]) addMeta(map[key], row); });
+    ((data.cafe24 && data.cafe24.days) || []).forEach((row) => {
+      const key = bucketOf(row.day);
+      if (map[key]) addCafe(map[key], row);
+    });
+    return Object.keys(map).sort().map((key) => ({ key, name: bucketName(key), sum: map[key] }));
+  };
+  const total = () => {
+    const sum = emptySum();
+    (data.meta || []).forEach((row) => addMeta(sum, row));
+    ((data.cafe24 && data.cafe24.days) || []).forEach((row) => addCafe(sum, row));
+    return sum;
+  };
+  const adsets = () => {
+    const map = {};
+    (data.meta || []).forEach((row) => {
+      if (!map[row.adsetId]) {
+        map[row.adsetId] = { id: row.adsetId, name: row.adsetName, campaign: row.campaignName,
+          first: row.day, last: row.day, sum: emptySum() };
+      }
+      const one = map[row.adsetId];
+      addMeta(one.sum, row);
+      if (row.day < one.first) one.first = row.day;
+      if (row.day > one.last) one.last = row.day;
+    });
+    return Object.keys(map).map((id) => map[id]).sort((a, b) => b.sum.spend - a.sum.spend);
+  };
+
+  // ── 지표 ──────────────────────────────────────────────────────────
+  // 메타 값과 카페24 값을 나란히 둔다. 카페24 ROAS 는 광고비 대비 **그 상품 자사몰 매출 전체**다
+  // (광고가 데려온 주문만이 아니다 — 그래서 이름을 '자사몰 ROAS' 로 따로 붙인다).
+  const METRICS = [
+    { key: 'spend', name: '광고비', cell: (s) => won(s.spend), value: (s) => s.spend, fmt: won },
+    { key: 'impressions', name: '노출', cell: (s) => num(s.impressions), value: (s) => s.impressions, fmt: num },
+    { key: 'linkClicks', name: '링크클릭', cell: (s) => num(s.linkClicks), value: (s) => s.linkClicks, fmt: num },
+    { key: 'ctr', name: 'CTR', cell: (s) => blank(perfRatio(s.linkClicks, s.impressions), perfPercent),
+      value: (s) => perfRatio(s.linkClicks, s.impressions) || 0, fmt: perfPercent },
+    { key: 'cpc', name: 'CPC', cell: (s) => blank(perfRatio(s.spend, s.linkClicks), won),
+      value: (s) => perfRatio(s.spend, s.linkClicks) || 0, fmt: won },
+    { key: 'purchase', name: '메타 구매', cell: (s) => num(s.purchase), value: (s) => s.purchase, fmt: num },
+    { key: 'revenue', name: '메타 매출', cell: (s) => (s.revenue ? won(s.revenue) : dash), value: (s) => s.revenue, fmt: won },
+    { key: 'roas', name: '메타 ROAS', cell: (s) => blank(perfRatio(s.revenue, s.spend), perfRoas),
+      value: (s) => perfRatio(s.revenue, s.spend) || 0, fmt: perfRoas },
+    { key: 'cps', name: 'CPS', cell: (s) => blank(perfRatio(s.spend, s.purchase), won),
+      value: (s) => perfRatio(s.spend, s.purchase) || 0, fmt: won },
+    { key: 'orders', name: '카페24 주문', cafe: true, cell: (s) => num(s.orders), value: (s) => s.orders, fmt: num },
+    { key: 'qty', name: '카페24 수량', cafe: true, cell: (s) => num(s.qty), value: (s) => s.qty, fmt: num },
+    { key: 'amount', name: '카페24 매출', cafe: true, cell: (s) => (s.amount ? won(s.amount) : dash), value: (s) => s.amount, fmt: won },
+    { key: 'shopRoas', name: '자사몰 ROAS', cafe: true, cell: (s) => blank(perfRatio(s.amount, s.spend), perfRoas),
+      value: (s) => perfRatio(s.amount, s.spend) || 0, fmt: perfRoas },
+  ];
+  const META_ONLY = METRICS.filter((one) => !one.cafe);
+  const metricOf = () => METRICS.find((one) => one.key === metric) || METRICS[0];
+
+  // ── 그리기 ────────────────────────────────────────────────────────
+  const statBox = (label, value, hint) => `<span class="bg-stat">
+    <small>${escape(label)}</small><b>${value}</b>${hint ? `<em>${hint}</em>` : ''}</span>`;
+
+  const wholeBox = () => {
+    const s = total();
+    return `<div class="bg-stats er-hero">
+      ${statBox('광고비', won(s.spend), `광고세트 ${num(adsets().length)}개`)}
+      ${statBox('노출', num(s.impressions), '')}
+      ${statBox('링크클릭', num(s.linkClicks), `CTR ${blank(perfRatio(s.linkClicks, s.impressions), perfPercent)}`)}
+      ${statBox('CPC', blank(perfRatio(s.spend, s.linkClicks), won), '광고비 ÷ 링크클릭')}
+      ${statBox('메타 구매', num(s.purchase), `CPS ${blank(perfRatio(s.spend, s.purchase), won)}`)}
+      ${statBox('메타 ROAS', blank(perfRatio(s.revenue, s.spend), perfRoas), `메타 매출 ${won(s.revenue)}`)}
+    </div>
+    <div class="bg-stats er-hero" style="margin-top:8px">
+      ${statBox('카페24 주문', num(s.orders), `'${escape(data.product || '')}' 상품 · 정상 주문`)}
+      ${statBox('카페24 판매수량', num(s.qty), s.cancelQty ? `취소·반품 ${num(s.cancelQty)}개 따로` : '')}
+      ${statBox('카페24 매출', won(s.amount), '판매가 × 수량 (할인 전)')}
+      ${statBox('자사몰 ROAS', blank(perfRatio(s.amount, s.spend), perfRoas), '카페24 매출 ÷ 광고비')}
+      ${statBox('광고비 ÷ 판매수량', blank(perfRatio(s.spend, s.qty), won), '한 대 파는 데 든 광고비')}
+    </div>`;
+  };
+
+  // 세로 막대 하나 — 고른 지표 한 줄만 그린다 (두 축을 겹치지 않는다)
+  const chart = (rows) => {
+    const one = metricOf();
+    const values = rows.map((row) => one.value(row.sum));
+    const peak = Math.max(...values, 0) || 1;
+    const width = 960;
+    const top = 22;
+    const plot = 150;
+    const foot = 30;
+    const left = 8;
+    const band = (width - left * 2) / Math.max(rows.length, 1);
+    const bar = Math.max(2, Math.min(36, band * 0.62));
+    const every = Math.max(1, Math.ceil(rows.length / 16));   // 이름은 16개쯤만 적는다
+    const showValue = rows.length <= 20;
+    const marks = rows.map((row, i) => {
+      const value = values[i];
+      const size = value > 0 ? Math.max(2, Math.round((value / peak) * plot)) : 0;
+      const x = left + i * band + (band - bar) / 2;
+      const y = top + plot - size;
+      return `<g><title>${escape(row.name)} · ${escape(one.fmt(value))}</title>
+        <rect x="${x - (band - bar) / 2}" y="${top}" width="${band}" height="${plot}" fill="transparent"></rect>
+        ${size ? `<path d="${vizCapPath(x, y, bar, size)}" fill="${one.cafe ? VIZ_SERIES[1] : VIZ_SERIES[0]}"></path>` : ''}
+        ${showValue && value ? vizText(x + bar / 2, y - 6, one.fmt(value), { fill: VIZ_INK, size: 9 }) : ''}
+        ${i % every === 0 ? vizText(x + bar / 2, top + plot + 15, row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 }) : ''}</g>`;
+    }).join('');
+    return `<div class="viz-card">
+      <h4>${escape(one.name)} 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대에 마우스를 올리면 값이 보입니다</small></h4>
+      <svg class="viz" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="${escape(one.name)} 추이">
+        <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
+        ${marks}</svg>
+    </div>`;
+  };
+
+  const periodTable = (rows) => {
+    const s = total();
+    return `<div class="tool-table-wrap"><table class="tool-table er-split">
+      <thead><tr><th>${unit === 'day' ? '날짜' : unit === 'week' ? '주' : '월'}</th>
+        ${METRICS.map((one) => `<th class="perf-num">${escape(one.name)}</th>`).join('')}</tr></thead>
+      <tbody>
+        <tr class="tr-sum"><td><b>합계</b></td>${METRICS.map((one) => `<td class="perf-num">${one.cell(s)}</td>`).join('')}</tr>
+        ${rows.slice().reverse().map((row) => `<tr><td><b>${escape(row.name)}</b></td>
+          ${METRICS.map((one) => `<td class="perf-num">${one.cell(row.sum)}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>`;
+  };
+
+  const adsetTable = () => {
+    const list = adsets();
+    if (!list.length) return '<p class="perf-note">이 기간에 돈을 쓴 비밀특가 광고세트가 없습니다.</p>';
+    return `<div class="tool-table-wrap"><table class="tool-table er-split">
+      <thead><tr><th>광고세트</th><th>집행일</th>${META_ONLY.map((one) => `<th class="perf-num">${escape(one.name)}</th>`).join('')}</tr></thead>
+      <tbody>${list.map((row) => `<tr>
+        <td><b>${escape(row.name)}</b><br><small class="tool-blank">${escape(row.campaign)}</small></td>
+        <td>${escape(row.first.slice(5).replace('-', '/'))} ~ ${escape(row.last.slice(5).replace('-', '/'))}</td>
+        ${META_ONLY.map((one) => `<td class="perf-num">${one.cell(row.sum)}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>`;
+  };
+
+  // ── 발행 소재 — 소재별 결과 카드와 같은 모양 ─────────────────────
+  const AD_SORTS = [
+    ['spend', '광고비 높은 순', (row) => row.spend, true],
+    ['impressions', '노출 높은 순', (row) => row.impressions, true],
+    ['purchase', '구매 많은 순', (row) => row.purchase, true],
+    ['roas', 'ROAS 높은 순', (row) => perfRatio(row.revenue, row.spend), true],
+    ['cps', 'CPS 낮은 순', (row) => (row.spend > 0 ? perfRatio(row.spend, row.purchase) : null), false],
+    ['ctr', 'CTR 높은 순', (row) => perfRatio(row.linkClicks, row.impressions), true],
+  ];
+  const sortedAds = () => {
+    const [, , pick, high] = AD_SORTS.find(([key]) => key === adSort) || AD_SORTS[0];
+    return ads.rows.slice().sort((a, b) => {
+      const x = pick(a);
+      const y = pick(b);
+      if (x === null && y === null) return 0;
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return high ? y - x : x - y;
+    });
+  };
+  const metricRow = (label, value) => `<div><small>${label}</small><b>${value}</b></div>`;
+  const adCard = (row) => {
+    const video = Boolean(row.video);
+    return `<article class="creative-card">
+      <div class="creative-shot">
+        ${row.thumbnail
+    ? `<a href="${escape(video ? `https://www.facebook.com/watch/?v=${row.video}` : row.thumbnail)}" target="_blank" rel="noopener"
+        title="${video ? '동영상 보기' : '원본 크게 보기'}"><img src="${escape(row.thumbnail)}" alt="${escape(row.name)}"
+        loading="lazy" referrerpolicy="no-referrer"></a>`
+    : '<span class="creative-none"><i data-lucide="image-off"></i>미리보기 없음</span>'}
+        ${row.active ? '<span class="creative-live">게재중</span>' : ''}
+        <span class="creative-kind">${video ? '동영상' : '이미지'}</span>
+      </div>
+      <div class="creative-body">
+        <h4>${escape(row.name)}</h4>
+        <p>${escape(row.campaignName || '')}${row.adsetName ? ` · ${escape(row.adsetName)}` : ''}</p>
+        <div class="creative-metrics">
+          ${metricRow('광고비', won(row.spend))}
+          ${metricRow('결과', num(row.results))}
+          ${metricRow('노출', num(row.impressions))}
+          ${metricRow('빈도', blank(perfFreqOf(row), perfFreq))}
+          ${metricRow('링크클릭', num(row.linkClicks))}
+          ${metricRow('CTR', blank(perfRatio(row.linkClicks, row.impressions), perfPercent))}
+          ${metricRow('CPC', blank(perfRatio(row.spend, row.linkClicks), won))}
+          ${metricRow('CPM', blank(perfRatio(row.spend * 1000, row.impressions), won))}
+          ${metricRow('CVR', blank(perfRatio(row.purchase, row.linkClicks), perfPercent))}
+          ${metricRow('CPA', blank(perfRatio(row.spend, row.results), won))}
+          ${metricRow('전환값', row.revenue ? won(row.revenue) : dash)}
+          ${metricRow('ROAS', blank(perfRatio(row.revenue, row.spend), perfRoas))}
+          ${row.watch ? metricRow('평균재생', `${(Number(row.watch) || 0).toFixed(1)}초`) : ''}
+        </div>
+      </div>
+    </article>`;
+  };
+  const adsKey = () => `${since}|${until}|${adsets().map((one) => one.id).join(',')}`;
+  const adsBlock = () => {
+    if (ads.status === 'idle' || ads.key !== adsKey()) {
+      return `<p class="perf-note"><button type="button" class="tool-copy-all" data-ljm="ads"><i data-lucide="images"></i>소재 불러오기</button>
+        위 광고세트 ${num(adsets().length)}개의 소재를 메타에 물어봅니다 (10~30초).</p>`;
+    }
+    if (ads.status === 'loading') return '<div class="tool-card perf-loading">소재를 불러오는 중…</div>';
+    if (ads.status === 'error') return `<div class="tool-card perf-error"><b>소재를 불러오지 못했습니다.</b><p>${escape(ads.error)}</p></div>`;
+    if (!ads.rows.length) return '<p class="tool-empty">이 기간에 집행된 소재가 없습니다.</p>';
+    return `<div class="perf-filter">
+        <span class="perf-count">소재 ${num(ads.rows.length)}개</span>
+        <label class="perf-sort">정렬
+          <select data-ljm="adSort">${AD_SORTS.map(([key, name]) => `<option value="${key}"${key === adSort ? ' selected' : ''}>${name}</option>`).join('')}</select>
+        </label>
+        <button type="button" class="tool-copy-all" data-ljm="adsRedo"><i data-lucide="refresh-cw"></i>다시 묻기</button>
+      </div>
+      <div class="creative-grid">${sortedAds().map(adCard).join('')}</div>`;
+  };
+
+  const controls = () => `<div class="tool-card"><div class="perf-filter">
+      <label class="perf-sort">시작 <input type="date" data-ljm="since" value="${escape(since)}"></label>
+      <label class="perf-sort">끝 <input type="date" data-ljm="until" value="${escape(until)}"></label>
+      <span class="perf-chips">
+        <button type="button" class="perf-chip" data-ljm="range" data-days="30">최근 30일</button>
+        <button type="button" class="perf-chip" data-ljm="range" data-days="90">최근 90일</button>
+        <button type="button" class="perf-chip" data-ljm="range" data-days="month">이번 달</button>
+      </span>
+      <label class="perf-sort" title="카페24주문 탭에서 상품 이름에 이 말이 든 주문을 셉니다 (쉼표로 여러 개)">카페24 상품
+        <input type="search" data-ljm="product" value="${escape(product)}" placeholder="예: 플렌더" style="width:140px"></label>
+      <button type="button" class="tool-copy-all" data-ljm="load"${status === 'loading' ? ' disabled' : ''}>
+        <i data-lucide="refresh-cw"></i>${status === 'loading' ? '받는 중…' : '조회'}</button>
+    </div>
+    <p class="perf-note">미닉스 메타 계정 · 캠페인 이름에 <b>플렌더</b> · 광고세트 이름에 <b>비밀특가</b> 또는 <b>secret</b> 이 든 광고세트만 셉니다.
+      카페24 숫자는 광고 귀속이 아니라 <b>그 상품의 자사몰 주문 전체</b>입니다 (마지막 적재 ${escape(data && data.cafe24 && data.cafe24.lastRun
+    ? new Date(data.cafe24.lastRun).toLocaleString('ko-KR') : '—')}).</p>
+  </div>`;
+
+  const body = () => {
+    if (status === 'error') return `<div class="tool-card perf-error"><b>불러오지 못했습니다.</b><p>${escape(error)}</p></div>`;
+    if (!data) return '<div class="tool-card perf-loading">불러오는 중… (처음은 20초쯤 걸립니다)</div>';
+    const rows = periods();
+    return `<div class="tool-card er-detail">
+      ${status === 'loading' ? '<p class="perf-note">새로 받는 중…</p>' : ''}
+      ${data.cafe24 && data.cafe24.notice ? `<p class="perf-warn">${escape(data.cafe24.notice)}</p>` : ''}
+      <h5 class="er-h">종합결과 <small>${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값 (10분)' : ''}</small></h5>
+      ${wholeBox()}
+      <h5 class="er-h">기간별 추이
+        <span class="perf-chips" style="margin-left:8px">${[['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
+    `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span></h5>
+      <div class="perf-chips" style="margin-bottom:8px">${METRICS.map((one) =>
+    `<button type="button" class="perf-chip${metric === one.key ? ' is-on' : ''}" data-ljm="metric" data-metric="${one.key}">${escape(one.name)}</button>`).join('')}</div>
+      ${chart(rows)}
+      ${periodTable(rows)}
+      <h5 class="er-h">광고세트별 <small>메타 숫자만 · 광고비 큰 차례</small></h5>
+      ${adsetTable()}
+      <h5 class="er-h">발행 소재 <small>소재별 결과와 같은 카드 · 위 기간 · 위 광고세트</small></h5>
+      ${adsBlock()}
+    </div>`;
+  };
+
+  const render = () => {
+    personalLjm.innerHTML = `<div class="tool-head">
+        <h2>이정민 · 광고소재 트래킹 <small>더 플렌더 비밀특가</small></h2>
+        <p>메타 비밀특가 광고세트와 카페24 자사몰 주문을 일별 · 주간 · 월별로 나란히 봅니다.</p>
+      </div>${controls()}${body()}`;
+    lucide.createIcons();
+  };
+
+  const load = (refresh) => {
+    if (since > until) { status = 'error'; error = '시작일이 종료일보다 뒤입니다.'; render(); return; }
+    save();
+    status = 'loading';
+    render();
+    const want = `${since}|${until}|${product}`;
+    askSheet({ action: 'secretTrack', account: ACCOUNT, since, until, product, refresh: Boolean(refresh) })
+      .then((got) => {
+        if (want !== `${since}|${until}|${product}`) return;
+        data = got;
+        status = 'ready';
+        error = '';
+        render();
+      })
+      .catch((reason) => {
+        if (want !== `${since}|${until}|${product}`) return;
+        status = 'error';
+        error = reason.message;
+        render();
+      });
+  };
+
+  const loadAds = (refresh) => {
+    const ids = adsets().map((one) => one.id);
+    if (!ids.length) return;
+    const key = adsKey();
+    ads = { status: 'loading', rows: [], error: '', key };
+    render();
+    askSheet({ action: 'metaCreatives', account: ACCOUNT, since, until, adsets: ids, limit: 200, refresh: Boolean(refresh) })
+      .then((got) => { if (ads.key === key) { ads = { status: 'ready', rows: got.creatives || [], error: '', key }; render(); } })
+      .catch((reason) => { if (ads.key === key) { ads = { status: 'error', rows: [], error: reason.message, key }; render(); } });
+  };
+
+  personalLjm.addEventListener('click', (event) => {
+    const hit = event.target.closest('[data-ljm]');
+    if (!hit) return;
+    const what = hit.dataset.ljm;
+    if (what === 'load') load(true);
+    else if (what === 'range') {
+      const days = hit.dataset.days;
+      until = today();
+      if (days === 'month') since = `${until.slice(0, 8)}01`;
+      else since = perfYmd(perfDaysAgo(Number(days) - 1));
+      load();
+    } else if (what === 'unit') { unit = hit.dataset.unit; save(); render(); }
+    else if (what === 'metric') { metric = hit.dataset.metric; save(); render(); }
+    else if (what === 'ads') loadAds(false);
+    else if (what === 'adsRedo') loadAds(true);
+  });
+  personalLjm.addEventListener('change', (event) => {
+    const hit = event.target.closest('[data-ljm]');
+    if (!hit) return;
+    const what = hit.dataset.ljm;
+    if (what === 'since') { since = hit.value; load(); }
+    else if (what === 'until') { until = hit.value; load(); }
+    else if (what === 'product') { product = hit.value.trim(); load(); }
+    else if (what === 'adSort') { adSort = hit.value; save(); render(); }
+  });
+
+  const openOnce = () => {
+    if (personalLjm.hidden || started) return;
+    started = true;
+    load();
+  };
+  new MutationObserver(openOnce).observe(personalLjm, { attributes: true, attributeFilter: ['hidden'] });
+  openOnce();
+}
