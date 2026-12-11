@@ -22210,8 +22210,8 @@ if (personalLjm) {
   let until = kept.until || today();
   let product = kept.product !== undefined ? kept.product : '플렌더';
   let unit = ['day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'day';
-  let dayAt = null;   // 일별 막대 — 보이는 4칸의 첫 자리 (null = 가장 최근 4일)
-  const DAY_PAGE = 4;
+  let dayAt = null;   // 일별 막대 — 보이는 7칸의 첫 자리 (null = 가장 최근 7일)
+  const DAY_PAGE = 7;
   let adSort = kept.adSort || 'spend';
   let status = 'idle';     // idle · loading · ready · error
   let error = '';
@@ -22390,7 +22390,7 @@ if (personalLjm) {
   const chart = (allRows) => {
     // 높이 기준은 기간 전체의 최대값 — 화살표로 넘겨도 막대 크기를 서로 견줄 수 있게
     const peaks = SERIES.map((one) => Math.max(...allRows.map((row) => one.value(row.sum)), 0) || 1);
-    // 일별은 4일씩 보이고 화살표로 넘긴다 (12/11). 주간 · 월별은 모두 보인다.
+    // 일별은 7일씩 보이고 화살표로 넘긴다 (12/11). 주간 · 월별은 모두 보인다.
     const paged = unit === 'day' && allRows.length > DAY_PAGE;
     const lastAt = Math.max(allRows.length - DAY_PAGE, 0);
     const at = paged ? Math.min(Math.max(dayAt === null ? lastAt : dayAt, 0), lastAt) : 0;
@@ -22401,9 +22401,9 @@ if (personalLjm) {
     const top = 40;
     const plot = 160;
     const foot = 28;
-    const bar = paged ? 30 : 13;
-    const gap = paged ? 4 : 2;
-    const big = paged ? 1.25 : 1;
+    const bar = paged ? 22 : 13;
+    const gap = paged ? 3 : 2;
+    const big = paged ? 1.15 : 1;
     const groupWidth = SERIES.length * bar + (SERIES.length - 1) * gap;
     const marks = rows.map((row, i) => {
       const s = row.sum;
@@ -22631,7 +22631,7 @@ if (personalLjm) {
   const load = (refresh) => {
     if (since > until) { status = 'error'; error = '시작일이 종료일보다 뒤입니다.'; render(); return; }
     save();
-    dayAt = null;   // 기간이 바뀌면 가장 최근 4일부터
+    dayAt = null;   // 기간이 바뀌면 가장 최근 7일부터
     status = 'loading';
     render();
     const want = `${since}|${until}|${product}`;
