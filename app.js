@@ -14045,9 +14045,10 @@ if (pagePerformance) {
 }
 
 // ── 카페24 결과 ────────────────────────────────────────────────────
-// 자사몰(카페24) 주문을 상품명 · 상품번호로 찾아 주문 건수 · 판매 수량을 본다.
+// 자사몰(카페24) 주문을 상품명 · 상품번호로 찾아 주문 건수 · 판매 수량 · 매출 · 취소·반품을 본다.
 // 카페24 를 바로 부르지 않는다 — 아침마다 적재 시트의 카페24주문 탭에 쌓아 둔 것을 읽는다
 // (Code.gs 의 cafe24Lookup_). 그래서 숫자는 **마지막 적재 시각까지**다.
+// 주문서 기준 숫자만 본다 — UTM · 애널리틱스(30일 기여) 표는 12/11 요청으로 뺐다.
 const cafe24Result = document.querySelector('#cafe24-result');
 if (cafe24Result) {
   const escapeHtml = perfEscape;
@@ -14068,42 +14069,6 @@ if (cafe24Result) {
   let error = '';
   let found = null;
   let caretAt = null;
-  // UTM 표 거르기 — 화면 안에서만 거른다 (시트를 다시 읽지 않는다)
-  let utmAd = '';          // '' 전체 · '(없음)' UTM 정보 없음 · 그 밖은 광고매체 이름
-  let utmContent = '';     // 콘텐츠에 들어 있는 글자
-  let utmOpen = false;     // 주문별 목록을 펼쳐 두었나 (다시 그려도 그대로 두려고)
-  let caAd = '';           // 애널리틱스 30일 표 — 채널
-  let caContent = '';      // 애널리틱스 30일 표 — 세부항목에 들어 있는 글자
-  /* 어느 쪽을 보나 — 'order' 주문서 취합(카페24주문 탭 · 2시간 UTM) · 'ca' 애널리틱스(30일 기여).
-     두 숫자는 세는 법이 달라(취소 포함 여부 · 기여기간 · 상품 구분) 한 화면에 섞여 있으면
-     어느 숫자를 봐야 할지 헷갈렸다. 그래서 탭으로 나눈다. 고른 탭은 기억한다. */
-  let view = window.localStorage.getItem('minix-cafe24-view') === 'ca' ? 'ca' : 'order';
-
-  /* 같은 광고매체가 이름만 달리 들어오는 것을 하나로 합친다.
-     카페24 는 utm_source 를 적힌 그대로 주고, 애널리틱스에 등록한 매체는 그 이름(페이스북)으로 준다.
-     그래서 같은 페이스북 유입이 'facebook' · 'Facebook' · '페이스북' · 'fb' 로 갈라져 보였다.
-     대소문자 · 띄어쓰기 · 앞뒤에 붙은 기호(facebook- 처럼 UTM 을 잘못 적은 것)는 늘 무시하고,
-     다른 이름은 아래 표로 묶는다. */
-  const AD_SAME = { fb: 'facebook', '페이스북': 'facebook', 'facebook.com': 'facebook', 'm.facebook.com': 'facebook' };
-  const adKey = (name) => {
-    const plain = String(name || '').trim().toLowerCase().replace(/\s+/g, '')
-      .replace(/^[-_.·/|]+|[-_.·/|]+$/g, '');
-    return AD_SAME[plain] || plain;
-  };
-  const mergeAds = (utm) => {
-    if (!utm || !utm.groups) return utm;
-    const fix = (row) => ({ ...row, ad: row.known ? adKey(row.ad) : row.ad });
-    const merged = {};
-    utm.groups.map(fix).forEach((row) => {
-      const key = [row.known, row.ad, row.content, row.keyword].join('|');
-      if (!merged[key]) { merged[key] = { ...row }; return; }
-      merged[key].orders += row.orders;
-      merged[key].qty += row.qty;
-      merged[key].amount += row.amount;
-    });
-    const groups = Object.values(merged).sort((a, b) => b.orders - a.orders || b.amount - a.amount);
-    return { ...utm, groups, orders: (utm.orders || []).map(fix) };
-  };
 
   const look = () => {
     if (since > until) { state = 'error'; error = '시작일이 종료일보다 뒤입니다.'; render(); return; }
@@ -14111,7 +14076,7 @@ if (cafe24Result) {
     render();
     try { window.localStorage.setItem('minix-cafe24-q', query); } catch (ignore) { /* 거들기다 */ }
     askSheet({ action: 'cafe24Lookup', q: query, since, until })
-      .then((body) => { found = { ...body, utm: mergeAds(body.utm) }; state = 'ready'; error = ''; render(); })
+      .then((body) => { found = body; state = 'ready'; error = ''; render(); })
       .catch((reason) => { state = 'error'; error = reason.message; render(); });
   };
 
@@ -14123,7 +14088,7 @@ if (cafe24Result) {
     if (!rows.length) return '';
     const more = found.productCount > rows.length ? ` · 판매 수량 많은 ${num(rows.length)}개만` : '';
     return `<div class="tool-card">
-      <div class="tool-list-head"><h3>걸린 상품 <small>${num(found.productCount)}개${more}</small></h3></div>
+      <div class="tool-list-head"><h3>상품별 <small>${num(found.productCount)}개${more}</small></h3></div>
       <div class="tool-table-wrap"><table class="tool-table cafe24-table">
         <thead><tr><th>상품번호</th><th>상품명</th><th class="perf-num">주문 건수</th><th class="perf-num">판매 수량</th>
           <th class="perf-num">매출</th><th class="perf-num">취소·반품</th></tr></thead>
@@ -14134,272 +14099,7 @@ if (cafe24Result) {
           <td class="perf-num"><b>${num(row.orders)}</b></td>
           <td class="perf-num">${num(row.qty)}</td>
           <td class="perf-num">${won(row.amount)}</td>
-          <td class="perf-num">${row.cancelOrders ? `${num(row.cancelOrders)}건` : '<span class="tool-blank">—</span>'}</td>
-        </tr>`).join('')}</tbody>
-      </table></div>
-    </div>`;
-  };
-
-  // UTM별 — 걸린 주문을 카페24UTM주문 탭과 주문번호로 이은 것 (Code.gs 의 cafe24LookupUtm_)
-  // 광고매체 · 콘텐츠로 거른다. 광고매체는 똑같아야, 콘텐츠는 글자가 들어 있으면 걸린다.
-  const utmPass = (row) => {
-    if (utmAd === '(없음)' && row.known) return false;
-    if (utmAd && utmAd !== '(없음)' && row.ad !== utmAd) return false;
-    const want = utmContent.trim().toLowerCase();
-    return !want || String(row.content || '').toLowerCase().includes(want);
-  };
-
-  // 유입 경로를 화살표로 잇는다 — 광고매체 → 콘텐츠 → 검색어 (매체 · 캠페인은 안 본다 · 빈 칸은 건너뛴다)
-  const HOPS = [['ad', '광고매체'], ['content', '콘텐츠'], ['keyword', '검색어']];
-  const utmPath = (row) => {
-    if (!row.known) return '<span class="tool-blank">UTM 정보 없음</span>';
-    const hops = HOPS.filter(([key]) => row[key]).map(([key, label]) =>
-      `<span class="cafe24-hop cafe24-hop-${key}" title="${label}">${escapeHtml(row[key])}</span>`);
-    return hops.length ? `<span class="cafe24-path">${hops.join('<i class="cafe24-arrow">→</i>')}</span>`
-      : '<span class="tool-blank">UTM 값이 비어 있음</span>';
-  };
-  const NONE_ROW = (span) => `<tr><td colspan="${span}" class="tool-blank">걸린 주문이 없습니다.</td></tr>`;
-
-  const utmBody = () => {
-    const utm = found.utm;
-    const picked = utm.groups.filter(utmPass);
-    const sum = picked.reduce((all, row) => ({ orders: all.orders + row.orders, qty: all.qty + row.qty,
-      amount: all.amount + row.amount }), { orders: 0, qty: 0, amount: 0 });
-    const filtered = utmAd || utmContent.trim();
-    const groups = picked.map((row) => `<tr>
-        <td>${utmPath(row)}</td>
-        <td class="perf-num"><b>${num(row.orders)}</b></td>
-        <td class="perf-num">${num(row.qty)}</td>
-        <td class="perf-num">${won(row.amount)}</td>
-      </tr>`).join('');
-    return `${filtered ? `<p class="perf-note cafe24-utm-sum">거른 결과 <b>주문 ${num(sum.orders)}건</b>
-        · 판매 수량 ${num(sum.qty)}개 · 매출 ${won(sum.amount)}</p>` : ''}
-      <div class="tool-table-wrap"><table class="tool-table cafe24-table">
-        <thead><tr><th>유입 경로 <small>광고매체 → 콘텐츠 → 검색어</small></th>
-          <th class="perf-num">주문 건수</th><th class="perf-num">판매 수량</th><th class="perf-num">매출</th></tr></thead>
-        <tbody>${groups || NONE_ROW(4)}</tbody>
-      </table></div>`;
-  };
-
-  // 주문별 목록 — 걸린 상품 바로 밑에 둔다. 아래 UTM 표의 광고매체 · 콘텐츠 거르기가 같이 걸린다.
-  const ordersBody = () => {
-    const utm = found.utm;
-    const shown = utm.orders.filter(utmPass);
-    const more = utm.orderCount > utm.orders.length ? ` · 최근 ${num(utm.orders.length)}건 중에서` : '';
-    const filtered = utmAd || utmContent.trim() ? ' · 아래 UTM 거르기 적용 중' : '';
-    const orders = shown.map((row) => `<tr>
-        <td>${escapeHtml(row.day)}</td><td>${escapeHtml(row.id)}</td>
-        <td>${escapeHtml(row.products)}</td>
-        <td>${utmPath(row)}</td>
-        <td class="perf-num">${num(row.qty)}</td>
-        <td class="perf-num">${won(row.amount)}</td>
-      </tr>`).join('');
-    return `<details class="cafe24-orders"${utmOpen ? ' open' : ''}>
-        <summary>주문별로 보기 <small>${num(shown.length)}건${more}${filtered}</small></summary>
-        <div class="tool-table-wrap"><table class="tool-table cafe24-table">
-          <thead><tr><th>주문일</th><th>주문번호</th><th>상품</th><th>유입 경로</th>
-            <th class="perf-num">수량</th><th class="perf-num">매출</th></tr></thead>
-          <tbody>${orders || NONE_ROW(6)}</tbody>
-        </table></div>
-      </details>`;
-  };
-
-  const ordersCard = () => {
-    const utm = found && found.utm;
-    if (!utm || !utm.orderCount || !utm.loaded) return '';
-    return `<div class="tool-card" data-cafe="utm-orders">${ordersBody()}</div>`;
-  };
-
-  const utmTable = () => {
-    const utm = found && found.utm;
-    if (!utm || !utm.orderCount) return '';
-    if (!utm.loaded) {
-      return `<p class="perf-warn">UTM 주문이 아직 안 쌓였습니다 — 시트 메뉴 UTM → 카페24 → "지금 한 번 적재" 를 다시 눌러 주세요.</p>`;
-    }
-    const miss = utm.missing
-      ? ` · UTM 탭에 없는 주문 ${num(utm.missing)}건 (적재 전이거나 애널리틱스가 못 잡은 주문)` : '';
-    // 고를 광고매체 — 걸린 주문에 실제로 있는 것만, 주문 많은 차례로
-    const ads = {};
-    utm.groups.forEach((row) => { if (row.known && row.ad) ads[row.ad] = (ads[row.ad] || 0) + row.orders; });
-    const adList = Object.keys(ads).sort((a, b) => ads[b] - ads[a]);
-    if (utmAd && utmAd !== '(없음)' && !adList.includes(utmAd)) utmAd = '';   // 새로 찾았더니 없는 매체
-    const contents = [...new Set(utm.groups.map((row) => row.content).filter(Boolean))];
-    return `<div class="tool-card">
-      <div class="tool-list-head"><h3>유입 광고 · UTM별 <small>정상 주문 ${num(utm.orderCount)}건${miss}</small></h3>
-        <div class="tool-list-actions">
-          <button type="button" class="tool-copy-all" data-cafe="utm-copy"
-            title="지금 거른 그대로 베낍니다 — 엑셀 · 시트에 그대로 붙습니다">
-            <i data-lucide="copy"></i>표 복사</button>
-          <button type="button" class="tool-copy-all" data-cafe="utm-excel"
-            title="지금 거른 그대로 내려받습니다 — 엑셀이 바로 엽니다">
-            <i data-lucide="sheet"></i>엑셀 받기</button>
-        </div>
-      </div>
-      <div class="perf-filter cafe24-utm-filter">
-        <label class="cafe24-date">광고매체
-          <select data-cafe="utm-ad">
-            <option value="">전체</option>
-            ${adList.map((name) => `<option value="${escapeHtml(name)}"${name === utmAd ? ' selected' : ''}>
-              ${escapeHtml(name)} (${num(ads[name])})</option>`).join('')}
-            <option value="(없음)"${utmAd === '(없음)' ? ' selected' : ''}>UTM 정보 없음</option>
-          </select></label>
-        <label class="cafe24-date">콘텐츠
-          <input type="search" data-cafe="utm-content" list="cafe24-utm-contents" value="${escapeHtml(utmContent)}"
-            placeholder="콘텐츠 일부 (예: 소재 이름)" autocomplete="off"></label>
-        <datalist id="cafe24-utm-contents">${contents.map((one) => `<option value="${escapeHtml(one)}">`).join('')}</datalist>
-        ${utmAd || utmContent ? '<button type="button" class="perf-chip" data-cafe="utm-clear">거르기 풀기</button>' : ''}
-      </div>
-      <div data-cafe="utm-body">${utmBody()}</div>
-      <p class="perf-note">매출은 걸린 상품의 판매가 × 수량입니다 (주문에 다른 상품이 같이 있어도 그 몫은 빼고 셉니다).</p>
-    </div>`;
-  };
-
-  /* 엑셀로 받기 — 화면에 보이는 그대로(거른 뒤) 내려 준다.
-     화면처럼 화살표로 잇지 않고 칸을 나눈다 — 엑셀에서 걸러 쓰려면 그 편이 낫다. */
-  const utmExcelText = () => {
-    const rows = ((found && found.utm && found.utm.groups) || []).filter(utmPass);
-    const sum = rows.reduce((all, row) => [all[0] + row.orders, all[1] + row.qty, all[2] + row.amount], [0, 0, 0]);
-    return [['광고매체', '콘텐츠', '검색어', '주문 건수', '판매 수량', '매출'],
-      ...rows.map((row) => [row.known ? (row.ad || '') : 'UTM 정보 없음',
-        row.content || '', row.keyword || '', row.orders, row.qty, row.amount]),
-      ['합계', '', '', ...sum]].map((line) => line.join('\t')).join('\n');
-  };
-
-  // 거르기는 표 부분만 다시 그린다 (콘텐츠 칸에 적는 중에 커서가 날아가지 않게)
-  const utmRedraw = () => {
-    if (!found || !found.utm) return;
-    const body = cafe24Result.querySelector('[data-cafe="utm-body"]');
-    if (body) body.innerHTML = utmBody();
-    const orders = cafe24Result.querySelector('[data-cafe="utm-orders"]');
-    if (orders) orders.innerHTML = ordersBody();
-  };
-
-  /* 애널리틱스 30일 기여 — PC 의 get_cafe24_utm.py 가 쌓은 카페24UTM30일 탭 (Code.gs 의 cafe24LookupCa_)
-     애널리틱스 '광고 유입 상세 분석' 화면 · 엑셀과 같은 숫자다. 상품을 모르므로 기간 전체를 본다.
-     채널 이름은 위 UTM 표와 같이 합친다 (facebook · facebook- · 페이스북). */
-  const caMerged = () => {
-    const ca = found && found.ca;
-    if (!ca || !ca.groups) return [];
-    const merged = {};
-    ca.groups.forEach((row) => {
-      const channel = adKey(row.channel);
-      const key = [channel, row.content, row.term].join('|');
-      if (!merged[key]) merged[key] = { channel, content: row.content, term: row.term, orders: 0, amount: 0, inflow: 0 };
-      merged[key].orders += row.orders;
-      merged[key].amount += row.amount;
-      merged[key].inflow += row.inflow;
-    });
-    return Object.values(merged).sort((a, b) => b.orders - a.orders || b.amount - a.amount || b.inflow - a.inflow);
-  };
-  const caPass = (row) => {
-    if (caAd && row.channel !== caAd) return false;
-    const want = caContent.trim().toLowerCase();
-    return !want || String(row.content || '').toLowerCase().includes(want);
-  };
-  const caPath = (row) => {
-    const hops = [['ad', '채널', row.channel], ['content', '세부항목', row.content], ['keyword', '키워드', row.term]]
-      .filter(([, , value]) => value)
-      .map(([key, label, value]) => `<span class="cafe24-hop cafe24-hop-${key}" title="${label}">${escapeHtml(value)}</span>`);
-    return hops.length ? `<span class="cafe24-path">${hops.join('<i class="cafe24-arrow">→</i>')}</span>`
-      : '<span class="tool-blank">UTM 없음</span>';
-  };
-  const rate = (orders, inflow) => (inflow ? `${(Math.round((orders / inflow) * 1000) / 10).toLocaleString('ko-KR')}%` : '—');
-  const CA_SHOW = 200;
-
-  const caBody = () => {
-    const picked = caMerged().filter(caPass);
-    const sum = picked.reduce((all, row) => ({ orders: all.orders + row.orders, amount: all.amount + row.amount,
-      inflow: all.inflow + row.inflow }), { orders: 0, amount: 0, inflow: 0 });
-    const rows = picked.slice(0, CA_SHOW).map((row) => `<tr>
-        <td>${caPath(row)}</td>
-        <td class="perf-num"><b>${num(row.orders)}</b></td>
-        <td class="perf-num">${won(row.amount)}</td>
-        <td class="perf-num">${num(row.inflow)}</td>
-        <td class="perf-num">${rate(row.orders, row.inflow)}</td>
-      </tr>`).join('');
-    const more = picked.length > CA_SHOW ? ` · 구매 많은 ${num(CA_SHOW)}줄만 표에` : '';
-    return `<p class="perf-note cafe24-utm-sum">${caAd || caContent.trim() ? '거른 결과' : '기간 전체'}
-        <b>구매 ${num(sum.orders)}건</b> · 매출 ${won(sum.amount)} · 유입 ${num(sum.inflow)}
-        <small>(${num(picked.length)}줄${more})</small></p>
-      <div class="tool-table-wrap"><table class="tool-table cafe24-table">
-        <thead><tr><th>유입 경로 <small>채널 → 세부항목 → 키워드</small></th>
-          <th class="perf-num">구매건수</th><th class="perf-num">매출액</th><th class="perf-num">유입수</th>
-          <th class="perf-num">구매전환율</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="5" class="tool-blank">걸린 줄이 없습니다.</td></tr>'}</tbody>
-      </table></div>`;
-  };
-
-  // 표는 CA_SHOW 줄만 보여 주지만, 파일에는 거른 줄을 모두 담는다 (받는 까닭이 그것이다)
-  const caExcelText = () => {
-    const rows = caMerged().filter(caPass);
-    const sum = rows.reduce((all, row) => [all[0] + row.orders, all[1] + row.amount, all[2] + row.inflow], [0, 0, 0]);
-    return [['채널', '세부항목', '키워드', '구매건수', '매출액', '유입수', '구매전환율'],
-      ...rows.map((row) => [row.channel || '', row.content || '', row.term || '',
-        row.orders, row.amount, row.inflow, rate(row.orders, row.inflow)]),
-      ['합계', '', '', ...sum, rate(sum[0], sum[2])]].map((line) => line.join('\t')).join('\n');
-  };
-
-  const caTable = () => {
-    const ca = found && found.ca;
-    if (!ca) return '';
-    if (!ca.loaded) {
-      return `<p class="perf-warn">애널리틱스 30일 기여 숫자가 아직 안 쌓였습니다 — 적재 PC 에서 <b>카페24적재.bat</b> 을 돌려 주세요.</p>`;
-    }
-    const all = caMerged();
-    const chans = {};
-    all.forEach((row) => { if (row.channel) chans[row.channel] = (chans[row.channel] || 0) + row.orders; });
-    const chanList = Object.keys(chans).sort((a, b) => chans[b] - chans[a]);
-    if (caAd && !chanList.includes(caAd)) caAd = '';
-    const contents = [...new Set(all.map((row) => row.content).filter(Boolean))].slice(0, 500);
-    const outside = ca.dataSince && (since < ca.dataSince || until > ca.dataUntil)
-      ? ` · 쌓인 날짜는 ${escapeHtml(ca.dataSince)} ~ ${escapeHtml(ca.dataUntil)}` : '';
-    return `<div class="tool-card">
-      <div class="tool-list-head"><h3>애널리틱스 기준 · 기여기간 30일
-        <small>상품과 상관없이 기간 전체${outside}</small></h3>
-        <div class="tool-list-actions">
-          <button type="button" class="tool-copy-all" data-cafe="ca-copy"
-            title="지금 거른 줄을 모두 베낍니다 — 표는 ${num(CA_SHOW)}줄만 보여도 다 베낍니다">
-            <i data-lucide="copy"></i>표 복사</button>
-          <button type="button" class="tool-copy-all" data-cafe="ca-excel"
-            title="지금 거른 줄을 모두 내려받습니다 — 표는 ${num(CA_SHOW)}줄만 보여도 파일에는 다 들어갑니다">
-            <i data-lucide="sheet"></i>엑셀 받기</button>
-        </div>
-      </div>
-      <div class="perf-filter cafe24-utm-filter">
-        <label class="cafe24-date">채널
-          <select data-cafe="ca-ad">
-            <option value="">전체</option>
-            ${chanList.map((name) => `<option value="${escapeHtml(name)}"${name === caAd ? ' selected' : ''}>
-              ${escapeHtml(name)} (${num(chans[name])})</option>`).join('')}
-          </select></label>
-        <label class="cafe24-date">세부항목
-          <input type="search" data-cafe="ca-content" list="cafe24-ca-contents" value="${escapeHtml(caContent)}"
-            placeholder="세부항목 일부 (예: 소재 이름)" autocomplete="off"></label>
-        <datalist id="cafe24-ca-contents">${contents.map((one) => `<option value="${escapeHtml(one)}">`).join('')}</datalist>
-        ${caAd || caContent ? '<button type="button" class="perf-chip" data-cafe="ca-clear">거르기 풀기</button>' : ''}
-      </div>
-      <div data-cafe="ca-body">${caBody()}</div>
-      <p class="perf-note">카페24 애널리틱스 '광고 유입 상세 분석'(기여기간 30일)과 같은 숫자입니다. 유입수는 날짜별 값을 더한 것이라
-        화면의 '조회 기간 전체' 보다 조금 많을 수 있습니다.
-        ${ca.lastRun ? `마지막 적재 <b>${escapeHtml(String(ca.lastRun).slice(0, 16).replace('T', ' '))}</b>` : ''}</p>
-    </div>`;
-  };
-
-  // 날짜별 — 막대로 한눈에 보고, 옆에 숫자를 적는다
-  const dayTable = () => {
-    const rows = (found && found.days) || [];
-    if (!rows.length || !found.total.orders) return '';
-    const top = Math.max(...rows.map((row) => row.orders), 1);
-    return `<div class="tool-card">
-      <div class="tool-list-head"><h3>날짜별 <small>정상 주문만</small></h3></div>
-      <div class="tool-table-wrap"><table class="tool-table cafe24-table">
-        <thead><tr><th>날짜</th><th>주문 건수</th><th class="perf-num">판매 수량</th><th class="perf-num">매출</th></tr></thead>
-        <tbody>${rows.slice().reverse().map((row) => `<tr>
-          <td>${escapeHtml(row.day)}</td>
-          <td><span class="cafe24-bar"><i style="width:${(row.orders / top) * 100}%"></i></span>
-            <b class="cafe24-bar-num">${num(row.orders)}</b></td>
-          <td class="perf-num">${num(row.qty)}</td>
-          <td class="perf-num">${won(row.amount)}</td>
+          <td class="perf-num">${row.cancelOrders ? `${num(row.cancelOrders)}건 · ${num(row.cancelQty)}개` : '<span class="tool-blank">—</span>'}</td>
         </tr>`).join('')}</tbody>
       </table></div>
     </div>`;
@@ -14410,8 +14110,6 @@ if (cafe24Result) {
     if (state === 'error') return `<p class="perf-warn">${escapeHtml(error)}</p>`;
     if (state !== 'ready' || !found) return '';
     if (found.notice) return `<p class="perf-warn">${escapeHtml(found.notice)}</p>`;
-    // 애널리틱스 쪽은 상품을 모르므로 상품 검색 결과와 상관없이 그 표만 보인다
-    if (view === 'ca') return caTable();
     const total = found.total;
     const outside = found.dataSince && (since < found.dataSince || until > found.dataUntil)
       ? `<p class="perf-warn">시트에는 <b>${escapeHtml(found.dataSince)} ~ ${escapeHtml(found.dataUntil)}</b> 주문만 쌓여 있습니다.
@@ -14427,36 +14125,24 @@ if (cafe24Result) {
         ${tile('매출', won(total.amount), '판매가 × 수량 (할인 전)')}
         ${tile('취소 · 반품', `${num(total.cancelOrders)}건`, `${num(total.cancelQty)}개 · 위 숫자에는 빠져 있습니다`)}
       </div></div>
-      ${productTable()}
-      ${ordersCard()}
-      ${utmTable()}
-      ${dayTable()}`;
+      ${productTable()}`;
   };
-
-  const VIEWS = [['order', '주문서 기준', '카페24 주문을 취합 · 취소·반품 빼고 · 상품별 · UTM 은 기여기간 2시간'],
-    ['ca', '애널리틱스 기준', '카페24 애널리틱스 화면과 같은 숫자 · 기여기간 30일 · 취소 포함 · 상품 구분 없음']];
 
   const render = () => {
     const busy = state === 'loading';
-    const isCa = view === 'ca';
     cafe24Result.innerHTML = `<div class="tool-head">
         <h2>카페24 결과 <small>자사몰 주문</small></h2>
-        <p>${isCa ? '카페24 애널리틱스 \'광고 유입 상세 분석\'(기여기간 30일)과 같은 숫자를 고른 기간으로 더해 봅니다.'
-    : `상품명이나 상품번호를 넣으면 고른 기간의 주문 건수 · 판매 수량을 셉니다.
-          비워 두면 기간 안의 모든 상품을 판매 수량 순으로 보여 줍니다.`}</p>
+        <p>상품명이나 상품번호를 넣으면 고른 기간의 주문 건수 · 판매 수량 · 매출 · 취소·반품을 셉니다.
+          비워 두면 기간 안의 모든 상품을 판매 수량 순으로 보여 줍니다.</p>
       </div>
-
-      <div class="perf-tabs">${VIEWS.map(([key, name, hint]) => `<button type="button"
-        class="perf-tab${view === key ? ' is-on' : ''}" data-cafe="view" data-view-key="${key}"
-        title="${hint}">${name}</button>`).join('')}</div>
 
       <div class="tool-card">
         <div class="perf-filter">
-          ${isCa ? '' : `<div class="perf-search page-search">
+          <div class="perf-search page-search">
             <i data-lucide="package-search"></i>
             <input type="search" data-cafe="q" value="${escapeHtml(query)}"
               placeholder="상품명 또는 상품번호 (쉼표로 여러 개)" autocomplete="off">
-          </div>`}
+          </div>
           <label class="cafe24-date">시작<input type="date" data-cafe="since" value="${since}"></label>
           <label class="cafe24-date">종료<input type="date" data-cafe="until" value="${until}"></label>
           <button type="button" class="tool-add" data-cafe="go"${busy ? ' disabled' : ''}>
@@ -14471,12 +14157,9 @@ if (cafe24Result) {
               data-cafe="range" data-range="${key}"${busy ? ' disabled' : ''}>${name}</button>`;
   }).join('')}</span>
         </div>
-        <p class="perf-note">${isCa ? `${VIEWS[1][2]}
-          ${found && found.ca && found.ca.dataSince ? ` · 쌓인 날짜 ${escapeHtml(found.ca.dataSince)} ~ ${escapeHtml(found.ca.dataUntil)}` : ''}`
-    : `${found && found.lastRun ? `마지막 적재 <b>${escapeHtml(found.lastRun.slice(0, 16))}</b> · ` : ''}
+        <p class="perf-note">${found && found.lastRun ? `마지막 적재 <b>${escapeHtml(found.lastRun.slice(0, 16))}</b> · ` : ''}
           ${found && found.dataSince ? `시트에 쌓인 주문 ${escapeHtml(found.dataSince)} ~ ${escapeHtml(found.dataUntil)} · ` : ''}
-          정상 주문(취소 · 반품 · 교환 제외) 기준 · 주문일 기준 · UTM 은 기여기간 2시간`}
-        </p>
+          주문서 기준 · 정상 주문(취소 · 반품 · 교환 제외) · 주문일 기준</p>
       </div>
 
       ${result()}`;
@@ -14493,25 +14176,9 @@ if (cafe24Result) {
       query = event.target.value;
       caretAt = event.target.selectionStart;
     }
-    if (event.target.matches('[data-cafe="utm-content"]')) {
-      utmContent = event.target.value;
-      utmRedraw();
-    }
-    if (event.target.matches('[data-cafe="ca-content"]')) {
-      caContent = event.target.value;
-      const body = cafe24Result.querySelector('[data-cafe="ca-body"]');
-      if (body) body.innerHTML = caBody();
-    }
   });
 
-  // 주문별 목록을 펼치고 접은 것을 기억한다
-  cafe24Result.addEventListener('toggle', (event) => {
-    if (event.target.matches('.cafe24-orders')) utmOpen = event.target.open;
-  }, true);
-
   cafe24Result.addEventListener('change', (event) => {
-    if (event.target.matches('[data-cafe="utm-ad"]')) { utmAd = event.target.value; render(); return; }
-    if (event.target.matches('[data-cafe="ca-ad"]')) { caAd = event.target.value; render(); return; }
     if (event.target.matches('[data-cafe="since"]')) { since = event.target.value || since; look(); }
     if (event.target.matches('[data-cafe="until"]')) { until = event.target.value || until; look(); }
   });
@@ -14522,34 +14189,6 @@ if (cafe24Result) {
 
   cafe24Result.addEventListener('click', (event) => {
     if (event.target.closest('[data-cafe="go"]')) { look(); return; }
-    // 탭은 이미 받아 둔 결과로 다시 그리기만 한다 (두 쪽 숫자가 한 번에 온다)
-    const tab = event.target.closest('[data-cafe="view"]');
-    if (tab) {
-      view = tab.dataset.viewKey === 'ca' ? 'ca' : 'order';
-      try { window.localStorage.setItem('minix-cafe24-view', view); } catch (ignore) { /* 거들기다 */ }
-      render();
-      return;
-    }
-    // 베끼기는 엑셀 받기와 같은 글을 쓴다 (탭으로 나뉘어 있어 시트에 그대로 붙는다)
-    const copyBtn = event.target.closest('[data-cafe="utm-copy"], [data-cafe="ca-copy"]');
-    if (copyBtn) {
-      const text = copyBtn.dataset.cafe === 'utm-copy' ? utmExcelText() : caExcelText();
-      if (window.navigator.clipboard?.writeText) window.navigator.clipboard.writeText(text).catch(() => {});
-      else window.prompt('복사하세요', text);
-      copyBtn.classList.add('is-copied');
-      window.setTimeout(() => copyBtn.classList.remove('is-copied'), 1200);
-      return;
-    }
-    if (event.target.closest('[data-cafe="utm-excel"]')) {
-      perfDownload(`카페24_유입광고_${since}_${until}.csv`, utmExcelText());
-      return;
-    }
-    if (event.target.closest('[data-cafe="ca-excel"]')) {
-      perfDownload(`카페24_애널리틱스30일_${since}_${until}.csv`, caExcelText());
-      return;
-    }
-    if (event.target.closest('[data-cafe="utm-clear"]')) { utmAd = ''; utmContent = ''; render(); return; }
-    if (event.target.closest('[data-cafe="ca-clear"]')) { caAd = ''; caContent = ''; render(); return; }
     const range = event.target.closest('[data-cafe="range"]');
     if (range) {
       const picked = RANGES.find(([key]) => key === range.dataset.range);
@@ -22254,7 +21893,7 @@ const STALE_TEXT = {
     title: '카페24 애널리틱스(30일 기여) 숫자가',
     body: `<p class="gfa-stale-why">30일 기여 숫자는 카페24 API 에 없어 <b>적재 PC</b> 가 하루 세 번 받아 와야 합니다.
         그 PC 의 크롬이 닫혔거나 카페24 관리자 로그인이 풀린 것입니다 —
-        <b>카페24 결과 → 애널리틱스 기준 탭의 숫자가 그만큼 비어 있습니다.</b></p>
+        <b>적재 시트의 카페24UTM30일 탭 숫자가 그만큼 비어 있습니다.</b></p>
       <ol class="gfa-stale-how">
         <li>적재 PC 에서 <b>카페24적재.bat</b> 을 두 번 누르기</li>
         <li>열린 크롬에서 카페24 관리자 로그인 → 그 창에서 아무 키 (빈 날부터 저절로 메웁니다)</li>
