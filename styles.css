@@ -2357,8 +2357,9 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-legend{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;margin:2px 0 6px}
 .ljm-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .ljm-chart-scroll{overflow-x:auto}
-.ljm-cards{display:flex;flex-direction:column;gap:10px;max-height:640px;overflow-y:auto;padding-right:4px}
-.ljm-card{border:1px solid var(--line,#e5e7eb);border-radius:10px;padding:10px 12px;background:#fff}
-.ljm-card h6{margin:0 0 6px;font-size:13px}
-.ljm-card .bg-stat{padding:6px 8px}
-.ljm-card .bg-stat b{font-size:14px}
+.ljm-pager{display:flex;align-items:center;gap:6px}
+.ljm-pager>svg{flex:1;min-width:0}
+.ljm-arrow{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid var(--line,#e5e7eb);background:#fff;display:grid;place-items:center;cursor:pointer;color:#374151}
+.ljm-arrow:hover:not(:disabled){background:#f3f4f6}
+.ljm-arrow:disabled{opacity:.3;cursor:default}
+.ljm-arrow svg{width:18px;height:18px}

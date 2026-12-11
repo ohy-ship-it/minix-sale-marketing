@@ -22210,7 +22210,8 @@ if (personalLjm) {
   let until = kept.until || today();
   let product = kept.product !== undefined ? kept.product : '플렌더';
   let unit = ['day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'day';
-  let view = kept.view === 'table' ? 'table' : 'card';   // 기간별 추이 아래 — 카드 · 표
+  let dayAt = null;   // 일별 막대 — 보이는 4칸의 첫 자리 (null = 가장 최근 4일)
+  const DAY_PAGE = 4;
   let adSort = kept.adSort || 'spend';
   let status = 'idle';     // idle · loading · ready · error
   let error = '';
@@ -22221,7 +22222,7 @@ if (personalLjm) {
 
   const save = () => {
     try {
-      window.localStorage.setItem(STORE, JSON.stringify({ since, until, product, unit, view, adSort }));
+      window.localStorage.setItem(STORE, JSON.stringify({ since, until, product, unit, adSort }));
     } catch (ignore) { /* 거들기다 */ }
   };
 
@@ -22386,16 +22387,23 @@ if (personalLjm) {
     { name: '클릭수', color: '#22c55e', value: (s) => s.linkClicks, fmt: num },
     { name: '판매수', color: '#8b5cf6', value: (s) => s.orders, fmt: num },
   ];
-  const chart = (rows) => {
-    const peaks = SERIES.map((one) => Math.max(...rows.map((row) => one.value(row.sum)), 0) || 1);
-    const band = 76;
+  const chart = (allRows) => {
+    // 높이 기준은 기간 전체의 최대값 — 화살표로 넘겨도 막대 크기를 서로 견줄 수 있게
+    const peaks = SERIES.map((one) => Math.max(...allRows.map((row) => one.value(row.sum)), 0) || 1);
+    // 일별은 4일씩 보이고 화살표로 넘긴다 (12/11). 주간 · 월별은 모두 보인다.
+    const paged = unit === 'day' && allRows.length > DAY_PAGE;
+    const lastAt = Math.max(allRows.length - DAY_PAGE, 0);
+    const at = paged ? Math.min(Math.max(dayAt === null ? lastAt : dayAt, 0), lastAt) : 0;
+    const rows = paged ? allRows.slice(at, at + DAY_PAGE) : allRows;
     const left = 8;
-    const width = Math.max(960, left * 2 + band * rows.length);
-    const top = 38;
+    const band = paged ? (960 - left * 2) / DAY_PAGE : 76;
+    const width = paged ? 960 : Math.max(960, left * 2 + band * rows.length);
+    const top = 40;
     const plot = 160;
     const foot = 28;
-    const bar = 13;
-    const gap = 2;
+    const bar = paged ? 30 : 13;
+    const gap = paged ? 4 : 2;
+    const big = paged ? 1.25 : 1;
     const groupWidth = SERIES.length * bar + (SERIES.length - 1) * gap;
     const marks = rows.map((row, i) => {
       const s = row.sum;
@@ -22413,22 +22421,26 @@ if (personalLjm) {
       return `<g><title>${escape(tip)}</title>
         <rect x="${left + i * band}" y="0" width="${band}" height="${top + plot}" fill="transparent"></rect>
         ${bars}
-        ${vizText(mid, 13, `ROAS ${roas === null ? '—' : perfRoas(roas)}`, { fill: VIZ_INK, size: 9.5 })}
-        ${vizText(mid, 26, `CPS ${cps === null ? '—' : won(cps)}`, { size: 9 })}
-        ${vizText(mid, top + plot + 16, row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 })}</g>`;
+        ${vizText(mid, 14, `ROAS ${roas === null ? '—' : perfRoas(roas)}`, { fill: VIZ_INK, size: 9.5 * big })}
+        ${vizText(mid, 29, `CPS ${cps === null ? '—' : won(cps)}`, { size: 9 * big })}
+        ${vizText(mid, top + plot + 16, paged ? row.name : row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 * big })}</g>`;
     }).join('');
     return `<div class="viz-card">
       <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대에 마우스를 올리면 값이 보입니다</small></h4>
       <div class="ljm-legend">${SERIES.map((one) => `<span><i style="background:${one.color}"></i>${escape(one.name)}</span>`).join('')}<span class="tool-blank">판매수 = 카페24 구매수</span></div>
-      <div class="ljm-chart-scroll"><svg class="viz" width="${width}" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이" style="max-width:none">
+      ${paged ? `<div class="ljm-pager">
+        <button type="button" class="ljm-arrow" data-ljm="dayPrev" aria-label="이전 날짜"${at <= 0 ? ' disabled' : ''}><i data-lucide="chevron-left"></i></button>
+        <svg class="viz" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이">
+          <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
+          ${marks}</svg>
+        <button type="button" class="ljm-arrow" data-ljm="dayNext" aria-label="다음 날짜"${at >= lastAt ? ' disabled' : ''}><i data-lucide="chevron-right"></i></button>
+      </div>
+      <p class="perf-note" style="text-align:center;margin:2px 0 0">${escape(rows[0].name)} ~ ${escape(rows[rows.length - 1].name)} · ${at + 1}–${at + rows.length} / ${allRows.length}일</p>`
+    : `<div class="ljm-chart-scroll"><svg class="viz" width="${width}" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이" style="max-width:none">
         <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
-        ${marks}</svg></div>
+        ${marks}</svg></div>`}
     </div>`;
   };
-
-  // 기간마다 종합결과와 같은 카드 (새 기간이 위)
-  const periodCards = (rows) => `<div class="ljm-cards">${rows.slice().reverse().map((row) => `<div class="ljm-card">
-      <h6>${escape(row.name)}</h6>${statRows(row.sum, false)}</div>`).join('')}</div>`;
 
   /* 표는 묶음 줄(주 · 월)만 먼저 보이고, 화살표를 열면 그 안의 **일자별 줄**이 나온다 (12/11).
      일별로 볼 때는 달마다 묶어 두고 열면 그 달의 날짜가 나온다 (막대는 그대로 하루씩). */
@@ -22460,10 +22472,7 @@ if (personalLjm) {
   const periodTable = () => {
     const s = total();
     const groups = tableGroups();
-    const allOpen = groups.length && groups.every((one) => openRows[`${unit}|${one.key}`]);
     return `<div class="perf-filter" style="margin:4px 0">
-        <button type="button" class="tool-copy-all" data-ljm="openAll">
-          <i data-lucide="${allOpen ? 'chevrons-down-up' : 'chevrons-up-down'}"></i>${allOpen ? '일자별 모두 닫기' : '일자별 모두 열기'}</button>
         <span class="perf-note">줄 앞 화살표를 누르면 그 ${unit === 'week' ? '주' : '달'}의 일자별 숫자가 나옵니다.</span>
       </div>
       <div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
@@ -22603,11 +22612,7 @@ if (personalLjm) {
         <span class="perf-chips" style="margin-left:8px">${[['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
     `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span></h5>
       ${chart(rows)}
-      <div class="perf-chips" style="margin:6px 0">
-        <button type="button" class="perf-chip${view === 'card' ? ' is-on' : ''}" data-ljm="view" data-view="card">카드로 보기</button>
-        <button type="button" class="perf-chip${view === 'table' ? ' is-on' : ''}" data-ljm="view" data-view="table">표로 보기</button>
-      </div>
-      ${view === 'table' ? periodTable() : periodCards(rows)}
+      ${periodTable()}
       <h5 class="er-h">광고세트별 <small>메타 숫자만 · 광고비 큰 차례</small></h5>
       ${adsetTable()}
       <h5 class="er-h">발행 소재 <small>소재별 결과와 같은 카드 · 위 기간 · 위 광고세트</small></h5>
@@ -22626,6 +22631,7 @@ if (personalLjm) {
   const load = (refresh) => {
     if (since > until) { status = 'error'; error = '시작일이 종료일보다 뒤입니다.'; render(); return; }
     save();
+    dayAt = null;   // 기간이 바뀌면 가장 최근 4일부터
     status = 'loading';
     render();
     const want = `${since}|${until}|${product}`;
@@ -22675,18 +22681,19 @@ if (personalLjm) {
       if (days === 'month') since = `${until.slice(0, 8)}01`;
       else since = perfYmd(perfDaysAgo(Number(days) - 1));
       load();
-    } else if (what === 'unit') { unit = hit.dataset.unit; save(); render(); }
-    else if (what === 'view') { view = hit.dataset.view === 'table' ? 'table' : 'card'; save(); render(); }
+    } else if (what === 'unit') { unit = hit.dataset.unit; dayAt = null; save(); render(); }
+    else if (what === 'dayPrev' || what === 'dayNext') {
+      const count = periods().length;
+      const lastAt = Math.max(count - DAY_PAGE, 0);
+      const now = dayAt === null ? lastAt : Math.min(dayAt, lastAt);
+      dayAt = Math.min(Math.max(now + (what === 'dayNext' ? DAY_PAGE : -DAY_PAGE), 0), lastAt);
+      render();
+    }
     else if (what === 'ads') loadAds(false);
     else if (what === 'adsRedo') loadAds(true);
     else if (what === 'toggle') {
       const key = `${unit}|${hit.dataset.key}`;
       if (openRows[key]) delete openRows[key]; else openRows[key] = true;
-      render();
-    } else if (what === 'openAll') {
-      const groups = tableGroups();
-      const shut = groups.length && groups.every((one) => openRows[`${unit}|${one.key}`]);
-      groups.forEach((one) => { if (shut) delete openRows[`${unit}|${one.key}`]; else openRows[`${unit}|${one.key}`] = true; });
       render();
     }
   });
