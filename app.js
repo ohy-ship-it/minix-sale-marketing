@@ -22512,10 +22512,30 @@ if (personalLjm) {
       </tbody></table></div>`;
   };
 
+  /* 카페24 칸 (12/11) — 애널리틱스 UTM(카페24UTM30일) 세부항목이 광고명과 같은 줄을 더한다.
+     구매수 · 매출은 애널리틱스 30일 기여 값이다 (위 기간별 표의 카페24 칸은 상품 주문 전체라 다르다). */
+  const utmOf = (name) => {
+    const by = (data.cafe24 && data.cafe24.inflow && data.cafe24.inflow.byAd) || null;
+    if (!by) return null;
+    return by[String(name || '').trim().toLowerCase()] || { inflow: 0, caOrders: 0, caAmount: 0 };
+  };
+  const withUtm = (sum, utm) => Object.assign({}, sum, utm
+    ? { orders: utm.caOrders, amount: utm.caAmount, inflow: utm.inflow, utm: true } : { orders: 0, amount: 0, utm: false });
+  const setUtm = (id) => {
+    const names = (data.cafe24 && data.cafe24.setAds && data.cafe24.setAds[id]) || null;
+    if (!names || !utmOf('')) return null;
+    return names.reduce((sum, name) => {
+      const one = utmOf(name);
+      return { inflow: sum.inflow + one.inflow, caOrders: sum.caOrders + one.caOrders, caAmount: sum.caAmount + one.caAmount };
+    }, { inflow: 0, caOrders: 0, caAmount: 0 });
+  };
+  // 새 스크립트가 아직 배포 전이면 카페24 칸은 — 로 둔다
+  const setCell = (one, sum) => (one.cafe && !sum.utm ? dash : one.cell(sum));
+
   const adsetTable = () => {
     const list = adsets();
     if (!list.length) return '<p class="perf-note">이 기간에 돈을 쓴 비밀특가 광고세트가 없습니다.</p>';
-    const span = META_ONLY.length + 2;
+    const span = METRICS.length + 2;
     const ready = ads.status === 'ready' && ads.key === adsKey();
     const inner = (set) => {
       if (!ready) {
@@ -22530,18 +22550,18 @@ if (personalLjm) {
         return `<tr class="er-row ljm-row ljm-ad${open ? ' is-open' : ''}" data-ljm="adOpen" data-id="${escape(ad.id)}">
           <td class="er-name"><i data-lucide="chevron-right"></i>${ad.thumbnail ? `<img class="ljm-thumb" src="${escape(ad.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}${escape(ad.name)}</td>
           <td>${ad.active ? '<span class="tool-blank">게재중</span>' : ''} <small class="tool-blank">${ad.video ? '동영상' : '이미지'}</small></td>
-          ${META_ONLY.map((one) => `<td class="perf-num${tone(one)}">${one.cell(ad)}</td>`).join('')}</tr>
+          ${METRICS.map((one) => `<td class="perf-num${tone(one)}">${setCell(one, withUtm(ad, utmOf(ad.name)))}</td>`).join('')}</tr>
           ${open ? `<tr class="ljm-adcard"><td colspan="${span}"><div class="creative-grid">${adCard(ad, 'set')}${det.id === String(ad.id) && det.where === 'set' ? detPanel(ad) : ''}</div></td></tr>` : ''}`;
       }).join('');
     };
     return `<div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
-      <thead><tr><th>광고세트</th><th>집행일</th>${META_ONLY.map((one) => `<th class="perf-num${tone(one)}">${escape(one.name)}</th>`).join('')}</tr></thead>
+      <thead><tr><th>광고세트</th><th>집행일</th>${METRICS.map((one) => `<th class="perf-num${tone(one)}"${one.cafe ? ' title="카페24 애널리틱스 UTM 세부항목이 광고명과 같은 줄 · 30일 기여"' : ''}>${escape(one.name)}</th>`).join('')}</tr></thead>
       <tbody>${list.map((row) => {
     const open = Boolean(openSets[row.id]);
     return `<tr class="er-row ljm-row${open ? ' is-open' : ''}" data-ljm="setToggle" data-id="${escape(row.id)}">
         <td class="er-name"><i data-lucide="chevron-right"></i><span><b>${escape(row.name)}</b><br><small class="tool-blank">${escape(row.campaign)}</small></span></td>
         <td>${escape(row.first.slice(5).replace('-', '/'))} ~ ${escape(row.last.slice(5).replace('-', '/'))}</td>
-        ${META_ONLY.map((one) => `<td class="perf-num${tone(one)}">${one.cell(row.sum)}</td>`).join('')}</tr>
+        ${METRICS.map((one) => `<td class="perf-num${tone(one)}">${setCell(one, withUtm(row.sum, setUtm(row.id)))}</td>`).join('')}</tr>
         ${open ? inner(row) : ''}`;
   }).join('')}</tbody>
     </table></div>`;
@@ -22758,7 +22778,7 @@ if (personalLjm) {
       ${data.cafe24 && data.cafe24.notice ? `<p class="perf-warn">${escape(data.cafe24.notice)}</p>` : ''}
       ${sec('종합결과', `${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값' : ''}`, '', wholeBox())}
       ${sec('기간별 추이', `줄을 누르면 그 ${unit === 'week' ? '주' : '달'}의 일자별 숫자`, units, chart(rows) + periodTable())}
-      ${sec('광고세트별', '메타 숫자 · 줄을 누르면 소재 → 소재를 누르면 카드', '', adsetTable())}
+      ${sec('광고세트별', '카페24 칸 = UTM 세부항목이 광고명과 같은 주문 (30일 기여) · 줄을 누르면 소재 → 카드', '', adsetTable())}
       ${sec('발행 소재', '위 기간 · 위 광고세트', adsTools(), adsBlock())}`;
   };
 

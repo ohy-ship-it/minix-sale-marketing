@@ -3018,7 +3018,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-9';
+var META_MAKE_BUILD = '12/11-10';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12604,6 +12604,7 @@ function secretTrack_(payload) {
   var got = graphMany_(jobs);
   var rows = [];
   var adNames = {};
+  var setAds = {};   // 광고세트 → 그 안의 광고명 (카페24 UTM 세부항목과 맞춰 광고세트별로 더한다)
   ids.forEach(function (id) {
     var body = got['d' + id];
     var part = (body && body.data && !(body.paging && body.paging.next)) ? body.data
@@ -12615,6 +12616,10 @@ function secretTrack_(payload) {
     list.forEach(function (one) {
       var name = String(one.name || '').trim().toLowerCase();
       if (name) adNames[name] = true;
+      if (name) {
+        if (!setAds[id]) setAds[id] = [];
+        if (setAds[id].indexOf(name) < 0) setAds[id].push(name);
+      }
     });
   });
   lap('meta');
@@ -12638,8 +12643,9 @@ function secretTrack_(payload) {
   try {
     cafe.inflow = secretInflow_(adNames, since, until, book);
   } catch (error) {
-    cafe.inflow = { days: [], ads: 0, error: String((error && error.message) || error) };
+    cafe.inflow = { days: [], byAd: {}, ads: 0, error: String((error && error.message) || error) };
   }
+  cafe.setAds = setAds;
   lap('inflow');
   var result = { ok: true, account: account, since: since, until: until,
     campaignWord: campaignWord, adsetWords: adsetWords, product: product,
@@ -12654,7 +12660,8 @@ function secretTrack_(payload) {
    함께 오는 구매건수 · 매출액은 애널리틱스가 30일 기여로 센 값이다.
    탭이 5만 줄이 넘어 **쓰는 칸만** 따로 읽는다 (11칸을 통째로 읽으면 20초 걸렸다). */
 function secretInflow_(adNames, since, until, book) {
-  var out = { days: [], ads: Object.keys(adNames).length, lastRun: cafe24Prop_('CAFE24_CA_LAST_RUN'),
+  // byAd — 세부항목(= 광고명, 소문자)마다 기간 합계. 광고세트별 표의 소재 줄 · 광고세트 줄에 쓴다 (12/11)
+  var out = { days: [], byAd: {}, ads: Object.keys(adNames).length, lastRun: cafe24Prop_('CAFE24_CA_LAST_RUN'),
     dataSince: '', dataUntil: '' };
   var sheet = (book || SpreadsheetApp.openById(SHEET_ID)).getSheetByName(CAFE24_CA_SHEET);
   if (!out.ads || !sheet || sheet.getLastRow() < 2) return out;
@@ -12666,8 +12673,10 @@ function secretInflow_(adNames, since, until, book) {
   var count = span.last - span.first + 1;
   var content = sheet.getRange(top, 6, count, 1).getValues();
   var hits = [];
+  var hitName = {};
   content.forEach(function (line, i) {
-    if (adNames[String(line[0] || '').trim().toLowerCase()]) hits.push(i);
+    var name = String(line[0] || '').trim().toLowerCase();
+    if (adNames[name]) { hits.push(i); hitName[i] = name; }
   });
   if (!hits.length) return out;
   // 걸린 줄이 있는 구간만 날짜 · 매출 · 구매 · 유입 칸을 읽는다
@@ -12684,6 +12693,11 @@ function secretInflow_(adNames, since, until, book) {
     byDay[day].inflow += Number(nums[at][3]) || 0;
     byDay[day].caOrders += Number(nums[at][2]) || 0;
     byDay[day].caAmount += Number(nums[at][0]) || 0;
+    var name = hitName[i];
+    if (!out.byAd[name]) out.byAd[name] = { inflow: 0, caOrders: 0, caAmount: 0 };
+    out.byAd[name].inflow += Number(nums[at][3]) || 0;
+    out.byAd[name].caOrders += Number(nums[at][2]) || 0;
+    out.byAd[name].caAmount += Number(nums[at][0]) || 0;
   });
   out.days = Object.keys(byDay).sort().map(function (day) { return byDay[day]; });
   return out;
