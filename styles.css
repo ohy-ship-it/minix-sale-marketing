@@ -2369,3 +2369,8 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-thumb{width:30px;height:30px;object-fit:cover;border-radius:4px;vertical-align:middle;margin:0 6px 0 2px}
 .ljm-adcard>td{background:#f8fafc;padding:12px 14px}
 .ljm-adcard .creative-grid{margin:0}
+/* 이정민 — 기간 버튼에 맞춘 기간별 카드 (12/11) */
+.ljm-pcards{display:flex;flex-direction:column;gap:10px;margin:6px 0 12px}
+.ljm-pcard{border:1px solid var(--line,#e5e7eb);border-radius:12px;padding:10px 12px;background:#fff}
+.ljm-pcard.is-on{border-color:#3b82f6;box-shadow:0 0 0 2px rgba(59,130,246,.18)}
+.ljm-pcard>h6{margin:0 0 8px;font-size:13px;font-weight:700;color:#374151}

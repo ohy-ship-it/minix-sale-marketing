@@ -22393,6 +22393,18 @@ if (personalLjm) {
   };
   const wholeBox = () => statRows(total(), true);
   const pickedRow = (rows) => rows.find((row) => row.key === pick) || rows[rows.length - 1];
+  // 그래프에 지금 보이는 칸 (일별 · 주간은 7칸씩, 월별은 모두) — 카드도 같은 칸을 보여 준다
+  const shownRows = (allRows) => {
+    if (unit === 'month' || allRows.length <= DAY_PAGE) return allRows;
+    const lastAt = allRows.length - DAY_PAGE;
+    const at = Math.min(Math.max(dayAt === null ? lastAt : dayAt, 0), lastAt);
+    return allRows.slice(at, at + DAY_PAGE);
+  };
+  const periodCards = (allRows) => {
+    const chosen = pick && allRows.some((row) => row.key === pick) ? pick : null;
+    return `<div class="ljm-pcards">${shownRows(allRows).slice().reverse().map((row) => `<div class="ljm-pcard${row.key === chosen ? ' is-on' : ''}">
+        <h6>${escape(row.name)}</h6>${statRows(row.sum, false)}</div>`).join('')}</div>`;
+  };
 
   /* 추이 그래프 (12/11) — 광고비(파랑) · 노출수(노랑) · 클릭수(초록) · 판매수(보라)를 한 칸에 나란히.
      단위가 서로 달라(원 · 회 · 건) 막대 높이는 **지표마다 기간 중 가장 큰 값**을 꼭대기로 맞춘다.
@@ -22450,7 +22462,7 @@ if (personalLjm) {
         ${vizText(mid, top + plot + 16, fit ? row.name : row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 * big })}</g>`;
     }).join('');
     return `<div class="viz-card">
-      <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대를 누르면 아래 카드가 그 기간 숫자로 바뀝니다</small></h4>
+      <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대를 누르면 아래 그 기간 카드에 테두리가 생깁니다</small></h4>
       <div class="ljm-legend">${SERIES.map((one) => `<span><i style="background:${one.color}"></i>${escape(one.name)}</span>`).join('')}<span class="tool-blank">판매수 = 카페24 구매수</span></div>
       ${paged ? `<div class="ljm-pager">
         <button type="button" class="ljm-arrow" data-ljm="dayPrev" aria-label="이전"${at <= 0 ? ' disabled' : ''}><i data-lucide="chevron-left"></i></button>
@@ -22765,8 +22777,8 @@ if (personalLjm) {
         <small>${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값 (30분)' : ''}</small></h5>
       ${unit === 'all' ? `<h5 class="er-h">종합결과 <small>${escape(since)} ~ ${escape(until)} 전체</small></h5>${wholeBox()}`
     : `${chart(rows)}
-      <h5 class="er-h">${escape((pickedRow(rows) || {}).name || '')} <small>${unit === 'day' ? '일별' : unit === 'week' ? '주간' : '월별'} · 막대를 눌러 다른 기간 보기</small></h5>
-      ${pickedRow(rows) ? statRows(pickedRow(rows).sum, true) : ''}
+      <h5 class="er-h">${unit === 'day' ? '일별' : unit === 'week' ? '주간' : '월별'} 결과 <small>그래프에 보이는 기간 · 최근이 위 · 화살표로 넘기면 같이 넘어갑니다 · 막대를 누르면 그 카드에 테두리</small></h5>
+      ${periodCards(rows)}
       ${periodTable()}`}
       <h5 class="er-h">광고세트별 <small>메타 숫자만 · 광고비 큰 차례</small></h5>
       ${adsetTable()}
