@@ -22390,8 +22390,8 @@ if (personalLjm) {
   const chart = (allRows) => {
     // 높이 기준은 기간 전체의 최대값 — 화살표로 넘겨도 막대 크기를 서로 견줄 수 있게
     const peaks = SERIES.map((one) => Math.max(...allRows.map((row) => one.value(row.sum)), 0) || 1);
-    // 일별은 7일씩 보이고 화살표로 넘긴다 (12/11). 주간 · 월별은 모두 보인다.
-    const paged = unit === 'day' && allRows.length > DAY_PAGE;
+    // 일별 · 주간은 7칸씩 보이고 화살표로 넘긴다 (12/11). 월별은 모두 보인다.
+    const paged = unit !== 'month' && allRows.length > DAY_PAGE;
     const lastAt = Math.max(allRows.length - DAY_PAGE, 0);
     const at = paged ? Math.min(Math.max(dayAt === null ? lastAt : dayAt, 0), lastAt) : 0;
     const rows = paged ? allRows.slice(at, at + DAY_PAGE) : allRows;
@@ -22429,13 +22429,13 @@ if (personalLjm) {
       <h4>기간별 추이<small>${unit === 'day' ? '일별' : unit === 'week' ? '주간 (월~일)' : '월별'} · 막대 높이는 지표마다 기간 중 최대값 기준 · 위 숫자는 카페24 ROAS · CPS · 막대에 마우스를 올리면 값이 보입니다</small></h4>
       <div class="ljm-legend">${SERIES.map((one) => `<span><i style="background:${one.color}"></i>${escape(one.name)}</span>`).join('')}<span class="tool-blank">판매수 = 카페24 구매수</span></div>
       ${paged ? `<div class="ljm-pager">
-        <button type="button" class="ljm-arrow" data-ljm="dayPrev" aria-label="이전 날짜"${at <= 0 ? ' disabled' : ''}><i data-lucide="chevron-left"></i></button>
+        <button type="button" class="ljm-arrow" data-ljm="dayPrev" aria-label="이전"${at <= 0 ? ' disabled' : ''}><i data-lucide="chevron-left"></i></button>
         <svg class="viz" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이">
           <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
           ${marks}</svg>
-        <button type="button" class="ljm-arrow" data-ljm="dayNext" aria-label="다음 날짜"${at >= lastAt ? ' disabled' : ''}><i data-lucide="chevron-right"></i></button>
+        <button type="button" class="ljm-arrow" data-ljm="dayNext" aria-label="다음"${at >= lastAt ? ' disabled' : ''}><i data-lucide="chevron-right"></i></button>
       </div>
-      <p class="perf-note" style="text-align:center;margin:2px 0 0">${escape(rows[0].name)} ~ ${escape(rows[rows.length - 1].name)} · ${at + 1}–${at + rows.length} / ${allRows.length}일</p>`
+      <p class="perf-note" style="text-align:center;margin:2px 0 0">${escape(rows[0].name.split(' ~ ')[0])} ~ ${escape(rows[rows.length - 1].name.split(' ~ ').pop())} · ${at + 1}–${at + rows.length} / ${allRows.length}${unit === 'week' ? '주' : '일'}</p>`
     : `<div class="ljm-chart-scroll"><svg class="viz" width="${width}" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이" style="max-width:none">
         <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
         ${marks}</svg></div>`}
