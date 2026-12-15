@@ -22192,7 +22192,7 @@ window.setTimeout(gfaWatch, 4000);
 // ── 개인프로젝트 · 이정민 — 광고소재 트래킹 (12/11) ─────────────────────
 // 미닉스 메타 계정 · 캠페인 이름에 '플렌더' · 광고세트 이름에 '비밀특가'(또는 secret) 인
 // 광고세트를 **날짜별로** 받아(Code.gs secretTrack_) 일 · 주 · 월로 묶어 본다.
-// 같은 기간 카페24주문 탭의 '플렌더' 상품 주문도 날짜별로 함께 받는다.
+// 같은 기간 카페24주문 탭의 상품(기본 P0000BHI) 주문도 날짜별로 함께 받는다.
 // 꾸밈은 행사별 결과(종합결과 · 표)와 같고, 발행 소재는 소재별 결과 카드와 같다.
 const personalLjm = document.querySelector('#personal-ljm');
 if (personalLjm) {
@@ -22208,7 +22208,9 @@ if (personalLjm) {
   const kept = (() => { try { return JSON.parse(window.localStorage.getItem(STORE) || '{}') || {}; } catch (ignore) { return {}; } })();
   let since = kept.since || '2026-09-01';
   let until = kept.until || today();
-  let product = kept.product !== undefined ? kept.product : '플렌더';
+  // 카페24 상품 기본값 — 상품코드 P0000BHI (12/15). 예전 기본값 '플렌더' 로 저장된 것도 새 기본값으로 바꾼다.
+  const PRODUCT_DEFAULT = 'P0000BHI';
+  let product = kept.product && kept.product !== '플렌더' ? kept.product : PRODUCT_DEFAULT;
   let unit = ['day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'day';
   let dayAt = null;   // 일별 막대 — 보이는 7칸의 첫 자리 (null = 가장 최근 7일)
   const DAY_PAGE = 7;
@@ -22752,7 +22754,7 @@ if (personalLjm) {
   const controls = () => `<div class="ljm-top"><div class="ljm-controls">
       <div class="perf-filter">
         <label class="perf-sort" title="카페24주문 탭에서 상품명 · 상품코드에 이 말이 든 주문, 또는 상품번호가 같은 주문을 셉니다 (쉼표로 여러 개)">카페24 상품
-          <input type="search" data-ljm="product" value="${escape(product)}" placeholder="상품명 · 코드 · 번호" style="width:160px"></label>
+          <input type="search" data-ljm="product" value="${escape(product)}" placeholder="비우면 P0000BHI" style="width:160px"></label>
         <button type="button" class="tool-copy-all" data-ljm="load"${status === 'loading' ? ' disabled' : ''}>
           <i data-lucide="refresh-cw"></i>${status === 'loading' ? '받는 중…' : '조회'}</button>
       </div>
@@ -22885,7 +22887,7 @@ if (personalLjm) {
     const what = hit.dataset.ljm;
     if (what === 'since') { since = hit.value; load(); }
     else if (what === 'until') { until = hit.value; load(); }
-    else if (what === 'product') { product = hit.value.trim(); load(); }
+    else if (what === 'product') { product = hit.value.trim() || PRODUCT_DEFAULT; load(); }
     else if (what === 'adSort') { adSort = hit.value; save(); render(); }
     else if (what === 'brkTable') { det.table = hit.checked; render(); }
     else if (what === 'brk') {

@@ -12604,8 +12604,8 @@ var SHEET_URL_ = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/edit';
 // ── 개인프로젝트 · 이정민 — 광고소재 트래킹 (12/11) ─────────────────────
 // 미닉스 메타 계정에서 캠페인 이름에 campaignWord(기본 '플렌더')가 들어 있고
 // 광고세트 이름에 adsetWords(기본 '비밀특가' · 'secret') 중 하나가 든 광고세트를
-// **날짜별로** 받는다 (time_increment=1). 같은 기간 카페24주문 탭에서 상품 이름에
-// product(기본 '플렌더')가 든 주문을 날짜별로 센다. 일 · 주 · 월로 묶는 것은 화면이 한다.
+// **날짜별로** 받는다 (time_increment=1). 같은 기간 카페24주문 탭에서 상품명 · 코드에
+// product(기본 상품코드 P0000BHI)가 든 주문을 날짜별로 센다. 일 · 주 · 월로 묶는 것은 화면이 한다.
 var SECRET_TRACK_ACCOUNT = 'act_370223898721955';
 
 function secretTrack_(payload) {
@@ -12621,7 +12621,7 @@ function secretTrack_(payload) {
   var adsetWords = ((payload && payload.adsetWords) || ['비밀특가', 'secret'])
     .map(function (one) { return String(one || '').toLowerCase().replace(/\s+/g, ''); })
     .filter(function (one) { return !!one; });
-  var product = String((payload && payload.product) || '플렌더');
+  var product = String((payload && payload.product) || 'P0000BHI');
 
   var cache = CacheService.getScriptCache();
   var key = 'secret|' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
