@@ -3018,7 +3018,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/11-10';
+var META_MAKE_BUILD = '12/15-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -4065,15 +4065,12 @@ function metrics_(row, base, window) {
   base.reach = row ? Number(row.reach || 0) : 0;
   base.frequency = row ? Number(row.frequency || 0) : 0;
 
-  // 카탈로그(Advantage+) 캠페인은 전환이 actions 가 아니라 catalog_segment_actions 로 온다.
-  // actions 에 잡힌 게 없을 때만 그쪽 값을 쓴다. (둘 다 세면 같은 전환을 두 번 세게 된다)
   var field = window || null;
-  var counted = countResults_(row ? row.actions : null, field);
-  var catalog = countResults_(row ? row.catalog_segment_actions : null, field);
-  base.purchase = counted.purchase || catalog.purchase;
-  base.addToCart = counted.addToCart || catalog.addToCart;
-  base.lead = counted.lead || catalog.lead;
-  base.custom = counted.custom || catalog.custom;
+  var picked = metaCounts_(row, field);
+  base.purchase = picked.purchase;
+  base.addToCart = picked.addToCart;
+  base.lead = picked.lead;
+  base.custom = picked.custom;
   /* 결과는 목표 전환 하나다 (metaPick_). 여기서는 구매로 두고, 광고세트의 목표를
      읽은 뒤 그 줄의 전환으로 다시 적는다. 쪼개기(게재지면 · 연령 · 성별)처럼
      목표를 알 수 없는 줄은 이 값 그대로 남는다. */
@@ -4093,13 +4090,12 @@ function metrics_(row, base, window) {
 function metaWindows_(row) {
   var out = {};
   META_WINDOWS.forEach(function (w) {
-    var counted = countResults_(row ? row.actions : null, w);
-    var catalog = countResults_(row ? row.catalog_segment_actions : null, w);
+    var picked = metaCounts_(row, w);
     var one = {
-      purchase: counted.purchase || catalog.purchase,
-      addToCart: counted.addToCart || catalog.addToCart,
-      lead: counted.lead || catalog.lead,
-      custom: counted.custom || catalog.custom,
+      purchase: picked.purchase,
+      addToCart: picked.addToCart,
+      lead: picked.lead,
+      custom: picked.custom,
       revenue: purchaseValue_(row, w)
     };
     one.results = one.purchase;
@@ -4108,14 +4104,36 @@ function metaWindows_(row) {
   return out;
 }
 
+/* 협력광고(CPAS) — **'공유 항목이 포함된 구매'** 를 먼저 쓴다 (12/15).
+   협력광고는 판매처(CJ · 컬리 …) 픽셀로 재서, actions 의 purchase 에는 그 사이트에서
+   일어난 **모든 구매**가 든다. 우리 제품(공유 항목)이 든 구매는 catalog_segment_actions 로 따로 온다.
+   예전에는 actions 를 먼저 봐서 협력광고도 판매처 전체 구매가 결과로 잡혔다.
+   그래서 구매 · 장바구니는 catalog_segment_actions 에 그 칸이 있으면 그 값을 쓰고,
+   없을 때만 actions 를 쓴다 (둘을 더하면 같은 전환을 두 번 센다).
+   우리 픽셀로 재는 일반 캠페인은 catalog_segment_actions 가 안 와서 그대로다. */
+var META_SHARED_FIRST = { purchase: true, addToCart: true };
+
+function metaCounts_(row, field) {
+  var counted = countResults_(row ? row.actions : null, field);
+  var catalog = countResults_(row ? row.catalog_segment_actions : null, field);
+  var out = {};
+  RESULT_GROUPS.forEach(function (group) {
+    var key = group.key;
+    var first = META_SHARED_FIRST[key] ? catalog : counted;
+    var second = META_SHARED_FIRST[key] ? counted : catalog;
+    out[key] = first.has[key] ? first[key] : second[key];
+  });
+  return out;
+}
+
 // field 를 주면 그 어트리뷰션 칸(1d_click · 7d_click)을 읽는다. 없으면 value(계정 기본).
 function countResults_(actions, field) {
-  var out = { purchase: 0, addToCart: 0, lead: 0, custom: 0, found: false };
+  var out = { purchase: 0, addToCart: 0, lead: 0, custom: 0, found: false, has: {} };
   if (!actions || !actions.length) return out;
   RESULT_GROUPS.forEach(function (group) {
     for (var i = 0; i < group.types.length; i += 1) {
       var value = pickAction_(actions, group.types[i], field);
-      if (value !== null) { out[group.key] = value; out.found = true; break; }
+      if (value !== null) { out[group.key] = value; out.found = true; out.has[group.key] = true; break; }
     }
   });
   return out;
@@ -4129,7 +4147,9 @@ function purchaseValue_(row, field) {
   var name = field || 'value';
   var types = [];
   RESULT_GROUPS.forEach(function (group) { if (group.key === 'purchase') types = group.types; });
-  var lists = [row.action_values, row.catalog_segment_value];
+  // 개수와 같은 자리 — 개수를 공유 항목 쪽에서 셌으면 금액도 그쪽(catalog_segment_value)부터 (metaCounts_)
+  var shared = countResults_(row.catalog_segment_actions, field).has.purchase;
+  var lists = shared ? [row.catalog_segment_value, row.action_values] : [row.action_values, row.catalog_segment_value];
   for (var at = 0; at < lists.length; at += 1) {
     var list = lists[at];
     if (!list || !list.length) continue;
