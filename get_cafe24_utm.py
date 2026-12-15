@@ -290,12 +290,14 @@ def ensure_tab(port: int) -> None:
         with urllib.request.urlopen(base + "/list", timeout=5) as response:
             tabs = json.loads(response.read() or b"[]")
         pages = [tab for tab in tabs if tab.get("type") == "page"]
-        for tab in pages:
-            if "cafe24" in (tab.get("url") or ""):
-                urllib.request.urlopen(f"{base}/close/{tab.get('id')}", timeout=5)
+        # 빈 탭을 **먼저** 연다 (12/15). 예전에는 카페24 탭을 먼저 닫았는데, 그게 하나뿐인 탭이면
+        # 크롬이 통째로 꺼지고 로그인(세션 쿠키)까지 사라졌다 — 로그인하자마자 창이 다 사라지던 까닭.
         if all("cafe24" in (tab.get("url") or "") for tab in pages):
             urllib.request.urlopen(urllib.request.Request(base + "/new?about:blank", method="PUT"), timeout=5)
             time.sleep(1)
+        for tab in pages:
+            if "cafe24" in (tab.get("url") or ""):
+                urllib.request.urlopen(f"{base}/close/{tab.get('id')}", timeout=5)
     except Exception:
         pass                                         # 크롬이 없으면 attach_driver 가 알아서 새로 띄운다
 

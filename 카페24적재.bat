@@ -20,4 +20,10 @@ echo  준비가 됐으면 아무 키나 누르세요. 그때 적재를 시작합
 pause >nul
 
 call "%~dp0cafe24_utm_load.bat"
-exit /b %errorlevel%
+set CODE=%errorlevel%
+
+rem 손으로 돌릴 때는 결과를 읽을 수 있게 창을 붙잡아 둔다 (12/15). 크롬 창은 닫지 말고 최소화만.
+echo.
+echo  창을 닫으려면 아무 키나 누르세요. (크롬 창은 닫지 말고 최소화해 두세요 — 닫으면 로그인이 풀립니다)
+pause >nul
+exit /b %CODE%
