@@ -3020,7 +3020,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/15-4';
+var META_MAKE_BUILD = '12/15-5';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12640,10 +12640,75 @@ function secretTrack_(payload) {
     }
   }
 
-  META_TOKEN_ACCOUNT = account.replace(/^act_/, '');
   var took = {};
   var clock = Date.now();
   var lap = function (name) { took[name] = Date.now() - clock; clock = Date.now(); };
+
+  // 메타는 넓은 기간을 한 번 받아 두고 고른 날짜만 잘라 쓴다 (12/15) — 기간을 바꿔도 메타는 다시 안 묻는다
+  var meta = secretMeta_(account, campaignWord, adsetWords, since, until, !!payload.refresh);
+  var days = meta.days;
+  var setAds = meta.setAds;
+  var adNames = {};
+  Object.keys(setAds).forEach(function (id) { setAds[id].forEach(function (name) { adNames[name] = true; }); });
+  took.metaCached = meta.cached;
+  lap('meta');
+
+  var book = SpreadsheetApp.openById(SHEET_ID);
+  var cafe = secretCafe24Days_(since, until, product, book);
+  lap('cafe24');
+  // 카페24 애널리틱스 유입수 — 이 광고세트들의 광고명이 utm_content 인 줄만 (12/11)
+  try {
+    cafe.inflow = secretInflow_(adNames, since, until, book);
+  } catch (error) {
+    cafe.inflow = { days: [], byAd: {}, ads: 0, error: String((error && error.message) || error) };
+  }
+  cafe.setAds = setAds;
+  lap('inflow');
+  var result = { ok: true, account: account, since: since, until: until,
+    campaignWord: campaignWord, adsetWords: adsetWords, product: product,
+    meta: days, cafe24: cafe, took: took, fetchedAt: new Date().toISOString() };
+  // 30분마다 뒤에서 새로 받으므로 1시간 담아 둔다 — 화면을 열면 늘 담아 둔 값이 바로 나온다 (12/15)
+  cachePut_(cache, key, JSON.stringify(result), days.length ? 3600 : 30);
+  return result;
+}
+
+/* 메타 광고세트 날짜별 숫자 — **넓은 기간**(오늘부터 SECRET_WIDE_DAYS 일 전 ~ 오늘)을 한 번 받아 담아 두고
+   고른 기간만 잘라 준다 (12/15). 열쇠는 계정 · 캠페인명 · 광고세트명뿐이라 누가 어떤 기간을 골라도 같은 값을 쓴다.
+   30분마다 미리 받기(secretWarm)가 refresh 로 새로 받는다. 너무 커서 못 담으면 그때그때 받는다. */
+var SECRET_WIDE_DAYS = 150;
+
+function secretMeta_(account, campaignWord, adsetWords, since, until, refresh) {
+  var cache = CacheService.getScriptCache();
+  var key = 'secretMeta|' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+    [account, campaignWord, adsetWords.join(','), META_MAKE_BUILD].join('|'), Utilities.Charset.UTF_8));
+  var today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+  var wide = null;
+  if (!refresh) {
+    var hit = cacheGet_(cache, key);
+    if (hit) {
+      try { wide = JSON.parse(hit); } catch (ignore) { wide = null; }
+      if (wide && !(wide.from <= since && wide.to >= until)) wide = null;
+    }
+  }
+  var cached = !!wide;
+  if (!wide) {
+    var from = Utilities.formatDate(new Date(Date.now() - SECRET_WIDE_DAYS * 86400000), 'Asia/Seoul', 'yyyy-MM-dd');
+    if (since < from) from = since;
+    var to = until > today ? until : today;
+    var got = secretMetaFetch_(account, campaignWord, adsetWords, from, to);
+    wide = { from: from, to: to, at: Date.now(), days: got.days, setAds: got.setAds };
+    cachePut_(cache, key, JSON.stringify(wide), 3600);
+  }
+  var days = wide.days.filter(function (one) { return one.day >= since && one.day <= until; });
+  var live = {};
+  days.forEach(function (one) { live[one.adsetId] = true; });
+  var setAds = {};
+  Object.keys(wide.setAds || {}).forEach(function (id) { if (live[id]) setAds[id] = wide.setAds[id]; });
+  return { days: days, setAds: setAds, cached: cached };
+}
+
+function secretMetaFetch_(account, campaignWord, adsetWords, since, until) {
+  META_TOKEN_ACCOUNT = account.replace(/^act_/, '');
   var squash = function (text) { return String(text || '').toLowerCase().replace(/\s+/g, ''); };
 
   /* 12/11 속도 — 예전에는 계정 전체를 날짜별로 31일씩 차례로 물어 2분이 넘었다.
@@ -12663,7 +12728,6 @@ function secretTrack_(payload) {
     var id = String(row.adset_id || '');
     if (id && ids.indexOf(id) < 0) ids.push(id);
   });
-  lap('find');
 
   var fields = 'account_id,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,reach,frequency,'
     + 'inline_link_clicks,actions,catalog_segment_actions,action_values,catalog_segment_value';
@@ -12697,7 +12761,6 @@ function secretTrack_(payload) {
       }
     });
   });
-  lap('meta');
 
   var days = rows.map(function (row) {
     var one = metrics_(row, {
@@ -12710,24 +12773,7 @@ function secretTrack_(payload) {
     delete one.windows;
     return one;
   }).sort(function (a, b) { return a.day < b.day ? -1 : (a.day > b.day ? 1 : 0); });
-
-  var book = SpreadsheetApp.openById(SHEET_ID);
-  var cafe = secretCafe24Days_(since, until, product, book);
-  lap('cafe24');
-  // 카페24 애널리틱스 유입수 — 이 광고세트들의 광고명이 utm_content 인 줄만 (12/11)
-  try {
-    cafe.inflow = secretInflow_(adNames, since, until, book);
-  } catch (error) {
-    cafe.inflow = { days: [], byAd: {}, ads: 0, error: String((error && error.message) || error) };
-  }
-  cafe.setAds = setAds;
-  lap('inflow');
-  var result = { ok: true, account: account, since: since, until: until,
-    campaignWord: campaignWord, adsetWords: adsetWords, product: product,
-    meta: days, cafe24: cafe, took: took, fetchedAt: new Date().toISOString() };
-  // 30분마다 뒤에서 새로 받으므로 1시간 담아 둔다 — 화면을 열면 늘 담아 둔 값이 바로 나온다 (12/15)
-  cachePut_(cache, key, JSON.stringify(result), days.length ? 3600 : 30);
-  return result;
+  return { days: days, setAds: setAds };
 }
 
 /* ── 이정민 — 미리 받아 두기 (12/15) ──────────────────────────────────
