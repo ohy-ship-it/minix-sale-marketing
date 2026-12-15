@@ -3020,7 +3020,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/15-2';
+var META_MAKE_BUILD = '12/15-3';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12623,6 +12623,9 @@ function secretTrack_(payload) {
     .filter(function (one) { return !!one; });
   var product = String((payload && payload.product) || 'P0000BHI');
 
+  // 미리 받아 두기 (12/15) — 마지막으로 본 조건을 적어 두면 30분마다 뒤에서 새로 받아 담아 둔다
+  if (!payload.warm) secretWarmNote_({ account: account, since: since, until: until, product: product });
+
   var cache = CacheService.getScriptCache();
   var key = 'secret|' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
     [account, since, until, campaignWord, adsetWords.join(','), product, cafe24Prop_('CAFE24_LAST_RUN'),
@@ -12721,8 +12724,45 @@ function secretTrack_(payload) {
   var result = { ok: true, account: account, since: since, until: until,
     campaignWord: campaignWord, adsetWords: adsetWords, product: product,
     meta: days, cafe24: cafe, took: took, fetchedAt: new Date().toISOString() };
-  cachePut_(cache, key, JSON.stringify(result), days.length ? 1800 : 30);
+  // 30분마다 뒤에서 새로 받으므로 1시간 담아 둔다 — 화면을 열면 늘 담아 둔 값이 바로 나온다 (12/15)
+  cachePut_(cache, key, JSON.stringify(result), days.length ? 3600 : 30);
   return result;
+}
+
+/* ── 이정민 — 미리 받아 두기 (12/15) ──────────────────────────────────
+   처음 열 때 메타 광고세트 날짜별 숫자 · 카페24 두 탭을 새로 읽느라 오래 걸렸다.
+   화면이 마지막으로 물은 조건(계정 · 기간 · 상품)을 적어 두고, 30분마다 트리거가
+   같은 조건으로 새로 받아 캐시에 담는다. 종료일이 '오늘'이었으면 날이 바뀌면 오늘로 민다.
+   트리거는 처음 물을 때 저절로 하나 켠다 (이미 있으면 그대로). */
+var SECRET_WARM_FN = 'secretWarm';
+
+function secretWarmNote_(ask) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+    ask.toToday = ask.until >= today;
+    props.setProperty('SECRET_WARM_ASK', JSON.stringify(ask));
+    if (props.getProperty('SECRET_WARM_ON') === '1') return;
+    var has = ScriptApp.getProjectTriggers().some(function (one) { return one.getHandlerFunction() === SECRET_WARM_FN; });
+    if (!has) ScriptApp.newTrigger(SECRET_WARM_FN).timeBased().everyMinutes(30).create();
+    props.setProperty('SECRET_WARM_ON', '1');
+  } catch (error) { /* 거들기다 — 못 켜도 조회는 그대로 */ }
+}
+
+function secretWarm() {
+  var text = PropertiesService.getScriptProperties().getProperty('SECRET_WARM_ASK');
+  if (!text) return;
+  var ask = JSON.parse(text);
+  var today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+  var until = ask.toToday ? today : ask.until;
+  secretTrack_({ account: ask.account, since: ask.since, until: until, product: ask.product, refresh: true, warm: true });
+}
+
+function secretWarmRemove() {
+  ScriptApp.getProjectTriggers().forEach(function (one) {
+    if (one.getHandlerFunction() === SECRET_WARM_FN) ScriptApp.deleteTrigger(one);
+  });
+  PropertiesService.getScriptProperties().deleteProperty('SECRET_WARM_ON');
 }
 
 /* 카페24 애널리틱스(카페24UTM30일 탭)의 유입수를 날짜별로 센다 (12/11).

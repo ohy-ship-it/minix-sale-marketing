@@ -22207,13 +22207,21 @@ if (personalLjm) {
   const today = () => perfYmd(new Date());
   const kept = (() => { try { return JSON.parse(window.localStorage.getItem(STORE) || '{}') || {}; } catch (ignore) { return {}; } })();
   let since = kept.since || '2026-09-01';
-  let until = kept.until || today();
+  // 종료일을 '오늘'로 두었으면 다음 날 열어도 오늘로 민다 — 서버가 미리 받아 둔 값과 같은 조건이 되어 바로 나온다 (12/15)
+  let until = kept.toToday || !kept.until ? today() : kept.until;
   // 카페24 상품 기본값 — 상품코드 P0000BHI (12/15). 예전 기본값 '플렌더' 로 저장된 것도 새 기본값으로 바꾼다.
   const PRODUCT_DEFAULT = 'P0000BHI';
   let product = kept.product && kept.product !== '플렌더' ? kept.product : PRODUCT_DEFAULT;
   let unit = ['day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'day';
   let dayAt = null;   // 일별 막대 — 보이는 7칸의 첫 자리 (null = 가장 최근 7일)
   const DAY_PAGE = 7;
+  // 기간별 추이 그래프 칸의 실제 너비 (px) — 그릴 때마다 재고, 창 크기가 바뀌면 다시 그린다 (12/15)
+  let chartRoom = 960;
+  const measureChart = () => {
+    const box = personalLjm.querySelector('.ljm-chart');
+    const wide = box ? box.clientWidth : personalLjm.clientWidth - 48;
+    return wide > 0 ? Math.round(wide) : chartRoom;
+  };
   let adSort = kept.adSort || 'spend';
   let status = 'idle';     // idle · loading · ready · error
   let error = '';
@@ -22238,7 +22246,7 @@ if (personalLjm) {
 
   const save = () => {
     try {
-      window.localStorage.setItem(STORE, JSON.stringify({ since, until, product, unit, adSort }));
+      window.localStorage.setItem(STORE, JSON.stringify({ since, until, toToday: until >= today(), product, unit, adSort }));
     } catch (ignore) { /* 거들기다 */ }
   };
 
@@ -22416,19 +22424,24 @@ if (personalLjm) {
     const at = paged ? Math.min(Math.max(dayAt === null ? lastAt : dayAt, 0), lastAt) : 0;
     const rows = paged ? allRows.slice(at, at + DAY_PAGE) : allRows;
     const left = 8;
-    // 7칸 이하로 보일 때는 (화살표로 넘기든, 기간이 짧든) 그 칸 수로 너비를 고르게 나눈다 (12/11)
-    const fit = rows.length <= DAY_PAGE;
-    const band = fit ? (960 - left * 2) / rows.length : 76;
-    const width = fit ? 960 : Math.max(960, left * 2 + band * rows.length);
+    /* 가로 크기에 맞춘다 (12/15) — 그래프 칸의 실제 너비(px)로 viewBox 를 잡아 1:1 로 그린다.
+       그래서 화면이 넓든 좁든 글자 크기는 그대로이고, 막대 · 칸 너비만 늘고 준다. */
+    const room = Math.max(360, chartRoom - (paged ? 80 : 0));
+    const minBand = 64;
+    // 칸 수 × 최소 칸 너비가 들어가면 가로에 꽉 맞추고, 넘치면(월이 많을 때) 옆으로 밀어 본다
+    const fit = rows.length * minBand <= room - left * 2;
+    const band = fit ? (room - left * 2) / rows.length : minBand;
+    const width = fit ? room : left * 2 + band * rows.length;
     // 막대 위에 값을 짧게 적는다 (12/11) — 월별처럼 값이 비슷하면 높이만으로는 차이가 안 보여서
     const label = fit && unit === 'month';
-    const top = label ? 54 : 40;
+    const top = label ? 56 : 42;
     const short = (v) => (v >= 1e8 ? `${(v / 1e8).toFixed(1)}억` : v >= 1e4 ? `${Math.round(v / 1e4).toLocaleString('ko-KR')}만` : Math.round(v).toLocaleString('ko-KR'));
-    const plot = 160;
-    const foot = 28;
-    const bar = fit ? Math.min(40, Math.max(13, Math.round(band * 0.16))) : 13;
-    const gap = fit ? Math.max(2, Math.round(bar * 0.14)) : 2;
-    const big = fit ? 1.15 : 1;
+    // 높이도 너비에 맞춰 조금씩 — 너무 납작하거나 너무 크지 않게 (180 ~ 260)
+    const plot = Math.round(Math.min(260, Math.max(180, room * 0.2)));
+    const foot = 30;
+    const bar = Math.min(36, Math.max(9, Math.floor((band * 0.62 - 3 * 3) / SERIES.length)));
+    const gap = Math.max(2, Math.round(bar * 0.15));
+    const big = 1.15;
     const groupWidth = SERIES.length * bar + (SERIES.length - 1) * gap;
     const marks = rows.map((row, i) => {
       const s = row.sum;
@@ -22450,20 +22463,20 @@ if (personalLjm) {
         ${bars}
         ${vizText(mid, 14, `ROAS ${roas === null ? '—' : perfRoas(roas)}`, { fill: VIZ_INK, size: 9.5 * big })}
         ${vizText(mid, 29, `CPS ${cps === null ? '—' : won(cps)}`, { size: 9 * big })}
-        ${vizText(mid, top + plot + 16, fit ? row.name : row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 * big })}</g>`;
+        ${vizText(mid, top + plot + 18, band >= 110 ? row.name : row.name.replace(/ \(.\)$/, '').split(' ~ ')[0], { size: 9.5 * big })}</g>`;
     }).join('');
     return `<div class="ljm-chart">
       <div class="ljm-legend">${SERIES.map((one) => `<span><i style="background:${one.color}"></i>${escape(one.name)}</span>`).join('')}
         <span class="ljm-legend-note" title="막대 높이는 지표마다 기간 중 최대값을 꼭대기로 맞춥니다 · 판매수 = 카페24 구매수 · 막대에 마우스를 올리면 값이 보입니다">위 숫자 = 카페24 ROAS · CPS</span></div>
       ${paged ? `<div class="ljm-pager">
         <button type="button" class="ljm-arrow" data-ljm="dayPrev" aria-label="이전"${at <= 0 ? ' disabled' : ''}><i data-lucide="chevron-left"></i></button>
-        <svg class="viz" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이">
+        <svg class="viz" width="${width}" height="${top + plot + foot}" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이">
           <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
           ${marks}</svg>
         <button type="button" class="ljm-arrow" data-ljm="dayNext" aria-label="다음"${at >= lastAt ? ' disabled' : ''}><i data-lucide="chevron-right"></i></button>
       </div>
       <p class="perf-note" style="text-align:center;margin:2px 0 0">${escape(rows[0].name.split(' ~ ')[0])} ~ ${escape(rows[rows.length - 1].name.split(' ~ ').pop())} · ${at + 1}–${at + rows.length} / ${allRows.length}${unit === 'week' ? '주' : '일'}</p>`
-    : fit ? `<svg class="viz" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이">
+    : fit ? `<svg class="viz" width="${width}" height="${top + plot + foot}" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이">
         <line x1="${left}" y1="${top + plot + 0.5}" x2="${width - left}" y2="${top + plot + 0.5}" stroke="${VIZ_GRID}"></line>
         ${marks}</svg>`
     : `<div class="ljm-chart-scroll"><svg class="viz" width="${width}" viewBox="0 0 ${width} ${top + plot + foot}" role="img" aria-label="기간별 추이" style="max-width:none">
@@ -22782,7 +22795,7 @@ if (personalLjm) {
     const rows = periods();
     const units = `<span class="perf-chips">${[['day', '일별'], ['week', '주간'], ['month', '월별']].map(([key, name]) =>
       `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span>`;
-    return `${status === 'loading' ? `<p class="perf-note ljm-busy">${data.stale ? '지난번 받은 값을 먼저 보여 드립니다 — 새 값을 받는 중…' : '새로 받는 중…'}</p>` : ''}
+    return `${status === 'loading' ? `<p class="perf-note ljm-busy">${data.stale ? `지난번 받은 값${typeof data.stale === 'string' ? `(${escape(data.stale)})` : ''}을 먼저 보여 드립니다 — 새 값을 받는 중…` : '새로 받는 중…'}</p>` : ''}
       ${data.cafe24 && data.cafe24.notice ? `<p class="perf-warn">${escape(data.cafe24.notice)}</p>` : ''}
       ${sec('종합결과', `${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값' : ''}`, '', wholeBox())}
       ${sec('기간별 추이', `줄을 누르면 그 ${unit === 'week' ? '주' : '달'}의 일자별 숫자`, units, chart(rows) + periodTable())}
@@ -22790,13 +22803,28 @@ if (personalLjm) {
       ${sec('발행 소재', '위 기간 · 위 광고세트', adsTools(), adsBlock())}`;
   };
 
-  const render = () => {
+  const paint = () => {
     personalLjm.innerHTML = `<div class="tool-head">
         <h2>이정민 · 광고소재 트래킹 <small>더 플렌더 비밀특가</small></h2>
         <p>메타 비밀특가 광고세트와 카페24 자사몰 주문을 일별 · 주간 · 월별로 나란히 봅니다.</p>
       </div>${controls()}${body()}`;
     lucide.createIcons();
   };
+  const render = () => {
+    chartRoom = measureChart();
+    paint();
+    // 처음 그릴 때는 그래프 칸이 아직 없어 어림으로 그렸다 — 실제 너비가 다르면 한 번 더 그린다
+    const real = measureChart();
+    if (personalLjm.querySelector('.ljm-chart') && Math.abs(real - chartRoom) > 4) { chartRoom = real; paint(); }
+  };
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      if (!personalLjm.querySelector('.ljm-chart')) return;
+      if (Math.abs(measureChart() - chartRoom) > 4) render();
+    }, 150);
+  });
 
   const load = (refresh) => {
     if (since > until) { status = 'error'; error = '시작일이 종료일보다 뒤입니다.'; render(); return; }
@@ -22809,7 +22837,12 @@ if (personalLjm) {
     if (!data) {
       try {
         const last = JSON.parse(window.localStorage.getItem(LAST) || 'null');
-        if (last && last.want === want && last.data) { data = last.data; data.stale = true; render(); }
+        // 기간이 조금 다르더라도(날이 바뀌어 종료일이 하루 밀렸을 때 등) 같은 상품이면 먼저 그려 둔다 (12/15)
+        if (last && last.data && (last.want === want || String(last.want).split('|')[2] === product)) {
+          data = last.data;
+          data.stale = last.want === want ? true : `${last.data.since} ~ ${last.data.until}`;
+          render();
+        }
       } catch (ignore) { /* 거들기다 */ }
     }
     askSheet({ action: 'secretTrack', account: ACCOUNT, since, until, product, refresh: Boolean(refresh) })
