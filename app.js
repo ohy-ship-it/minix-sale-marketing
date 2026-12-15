@@ -22433,6 +22433,12 @@ const secretTrackView = (personalLjm, cfg) => {
   };
   // 적은 값 → 견줄 값 (% 지표는 300 을 3.0 으로)
   const kpiGoal = (one) => { const raw = kpiNum(kpi[one.key]); return raw === null ? null : (one.unit === '%' ? raw / 100 : raw); };
+  // 칸에 보일 모양 — % 지표는 뒤에 %, 원 지표는 천 단위 쉼표 (12/15)
+  const kpiShow = (one) => {
+    const raw = kpiNum(kpi[one.key]);
+    if (raw === null) return '';
+    return one.unit === '%' ? `${raw}%` : Math.round(raw).toLocaleString('ko-KR');
+  };
   const kpiBox = () => {
     const s = total();
     return `<div class="bg-stats er-hero ljm-kpi">${KPI.map((one) => {
@@ -22443,9 +22449,8 @@ const secretTrackView = (personalLjm, cfg) => {
         : `<b style="color:${rate >= 1 ? '#16a34a' : '#dc2626'}">${(rate * 100).toFixed(1)}%</b>`;
       return `<span class="bg-stat">
         <small>${escape(one.name)}</small>
-        <label style="display:flex;align-items:center;gap:4px">
-          <input type="text" inputmode="decimal" data-ljm="kpi" data-key="${one.key}" value="${escape(kpi[one.key] || '')}"
-            placeholder="목표" style="width:100%;font-size:16px;font-weight:700">${escape(one.unit)}</label>
+        <input type="text" inputmode="decimal" data-ljm="kpi" data-key="${one.key}" data-unit="${one.unit}" value="${escape(kpiShow(one))}"
+          placeholder="${one.unit === '%' ? '예: 350%' : '예: 30,000'}" style="width:100%;font-size:16px;font-weight:700">
         <em>${escape(one.from)} ${blank(real, one.fmt)} · 달성률 ${rateText}</em></span>`;
     }).join('')}</div>
     <p class="perf-note">달성률 — ROAS · CVR · CTR 은 실적 ÷ 목표, CPS · CPC · CPM 은 목표 ÷ 실적 (100% 이상이면 달성). ROAS · CPS · CVR 은 카페24(애널리틱스 30일 기여), CTR · CPC · CPM 은 카페24에 없는 지표라 메타 값과 견줍니다. 목표는 이 브라우저에 저장됩니다.</p>`;
@@ -22970,6 +22975,18 @@ const secretTrackView = (personalLjm, cfg) => {
       if (openRows[key]) delete openRows[key]; else openRows[key] = true;
       render();
     }
+  });
+  // 목표 KPI 칸 — 적는 동안에도 원 칸은 쉼표, % 칸은 뒤에 % 가 붙는다 (12/15)
+  personalLjm.addEventListener('input', (event) => {
+    const hit = event.target.closest('[data-ljm="kpi"]');
+    if (!hit) return;
+    const clean = hit.value.replace(hit.dataset.unit === '%' ? /[^0-9.]/g : /[^0-9]/g, '');
+    const next = !clean ? '' : (hit.dataset.unit === '%' ? `${clean}%` : Number(clean).toLocaleString('ko-KR'));
+    if (next === hit.value) return;
+    hit.value = next;
+    // 커서는 숫자 끝(% 앞)에 둔다
+    const at = hit.dataset.unit === '%' ? Math.max(next.length - 1, 0) : next.length;
+    hit.setSelectionRange(at, at);
   });
   personalLjm.addEventListener('change', (event) => {
     const hit = event.target.closest('[data-ljm]');
