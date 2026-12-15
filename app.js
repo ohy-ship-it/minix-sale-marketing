@@ -23049,7 +23049,7 @@ const secretTrackView = (personalLjm, cfg) => {
 };
 // 이정민 — 플렌더 비밀특가 (12/11)
 if (document.querySelector('#personal-ljm')) secretTrackView(document.querySelector('#personal-ljm'), {
-  key: 'ljm', who: '이정민', title: '더 플렌더 비밀특가', campaignWord: '플렌더', adsetWords: '비밀특가, secret',
+  key: 'ljm', who: '이정민', title: '더 플렌더 비밀특가', campaignWord: '플렌더', adsetWords: '비밀특가, secret', kpi: true,
   note: '메타 비밀특가 광고세트와 카페24 애널리틱스(30일 기여)를 일별 · 주간 · 월별로 나란히 봅니다.' });
 // 김서영 — 시프트 비밀특가 (12/15). 상품 칸은 주문서 참고값이라 기본값을 같이 쓴다
 if (document.querySelector('#personal-ksy')) secretTrackView(document.querySelector('#personal-ksy'), {
