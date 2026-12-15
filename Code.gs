@@ -2503,6 +2503,7 @@ function handleAction_(payload) {
     if (payload.action === 'metaVideoFinish') return metaVideoFinish_(payload);
     if (payload.action === 'metaVideoReady') return metaVideoReady_(payload);
     if (payload.action === 'metaReport') return metaReport_(payload);
+    if (payload.action === 'metaPeek') return metaPeek_(payload);
     if (payload.action === 'googleAccounts') return { ok: true, accounts: adsAccounts_() };
     if (payload.action === 'googleReport') return adsReport_(payload);
     if (payload.action === 'kakaoAccounts') return { ok: true, accounts: kakaoAccounts_() };
@@ -4174,6 +4175,42 @@ function pickAction_(actions, type, field) {
     return Number(actions[i][name] || 0);
   }
   return null;
+}
+
+/* 확인용 (12/15) — 캠페인 이름에 word 가 든 줄의 **메타 원본 전환 값**을 그대로 돌려준다.
+   관리자 화면의 '공유 항목이 포함된 구매' 가 API 의 어느 칸(actions · catalog_segment_actions)으로
+   오는지 맞춰 보려고 둔다. 읽기만 한다. 계정을 주지 않으면 모든 계정을 한꺼번에 묻는다. */
+function metaPeek_(payload) {
+  var word = String((payload && payload.word) || '').trim();
+  var since = String((payload && payload.since) || '').slice(0, 10);
+  var until = String((payload && payload.until) || '').slice(0, 10);
+  if (!word) throw new Error('캠페인 이름에 든 말(word)을 주세요.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !/^\d{4}-\d{2}-\d{2}$/.test(until)) {
+    throw new Error('조회 기간이 올바르지 않습니다.');
+  }
+  var accounts = payload.account ? [metaAccountId_(payload.account)]
+    : metaAccounts_().filter(function (one) { return !one.disabled; })
+      .map(function (one) { return metaAccountId_(one.accountId || one.id); });
+  var got = graphMany_(accounts.map(function (id) {
+    return { key: id, path: '/' + id + '/insights', params: {
+      level: 'campaign', limit: 20, time_range: JSON.stringify({ since: since, until: until }),
+      fields: 'campaign_name,spend,actions,catalog_segment_actions,action_values,catalog_segment_value',
+      filtering: JSON.stringify([{ field: 'campaign.name', operator: 'CONTAIN', value: word }]),
+      use_unified_attribution_setting: 'true', action_attribution_windows: META_WINDOWS.join(',') } };
+  }));
+  var keep = function (list) {
+    return (list || []).filter(function (one) { return /purchase|cart/i.test(String(one.action_type)); });
+  };
+  var rows = [];
+  accounts.forEach(function (id) {
+    ((got[id] && got[id].data) || []).forEach(function (row) {
+      rows.push({ account: id, campaign: row.campaign_name, spend: row.spend,
+        actions: keep(row.actions), catalog: keep(row.catalog_segment_actions),
+        values: keep(row.action_values), catalogValues: keep(row.catalog_segment_value),
+        counted: metaCounts_(row, null).purchase, revenue: purchaseValue_(row, null) });
+    });
+  });
+  return { ok: true, word: word, since: since, until: until, build: META_MAKE_BUILD, rows: rows };
 }
 
 // 메타 연결 확인 — 스크립트 속성의 토큰으로 광고 계정을 불러와 본다.
