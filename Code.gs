@@ -3020,7 +3020,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/15-3';
+var META_MAKE_BUILD = '12/15-4';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12602,7 +12602,7 @@ function cafe24Span_(sheet, since, until) {
 var SHEET_URL_ = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/edit';
 
 // ── 개인프로젝트 · 이정민 — 광고소재 트래킹 (12/11) ─────────────────────
-// 미닉스 메타 계정에서 캠페인 이름에 campaignWord(기본 '플렌더')가 들어 있고
+// 미닉스 메타 계정에서 캠페인 이름에 campaignWord(기본 '플렌더' · 김서영 화면은 '시프트', 화면에서 바꿈)가 들어 있고
 // 광고세트 이름에 adsetWords(기본 '비밀특가' · 'secret') 중 하나가 든 광고세트를
 // **날짜별로** 받는다 (time_increment=1). 같은 기간 카페24주문 탭에서 상품명 · 코드에
 // product(기본 상품코드 P0000BHI)가 든 주문을 날짜별로 센다. 일 · 주 · 월로 묶는 것은 화면이 한다.
@@ -12624,7 +12624,8 @@ function secretTrack_(payload) {
   var product = String((payload && payload.product) || 'P0000BHI');
 
   // 미리 받아 두기 (12/15) — 마지막으로 본 조건을 적어 두면 30분마다 뒤에서 새로 받아 담아 둔다
-  if (!payload.warm) secretWarmNote_({ account: account, since: since, until: until, product: product });
+  if (!payload.warm) secretWarmNote_({ account: account, since: since, until: until, product: product,
+    campaignWord: campaignWord, adsetWords: adsetWords });
 
   var cache = CacheService.getScriptCache();
   var key = 'secret|' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
@@ -12741,7 +12742,14 @@ function secretWarmNote_(ask) {
     var props = PropertiesService.getScriptProperties();
     var today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
     ask.toToday = ask.until >= today;
-    props.setProperty('SECRET_WARM_ASK', JSON.stringify(ask));
+    ask.at = Date.now();
+    // 화면(캠페인 · 광고세트 기준)마다 마지막 조건 하나씩 — 이정민 · 김서영 (12/15). 오래된 것부터 4개만 남긴다
+    var asks = {};
+    try { asks = JSON.parse(props.getProperty('SECRET_WARM_ASKS') || '{}') || {}; } catch (ignore) { asks = {}; }
+    asks[ask.campaignWord + '|' + ask.adsetWords.join(',')] = ask;
+    var names = Object.keys(asks).sort(function (a, b) { return asks[b].at - asks[a].at; });
+    names.slice(4).forEach(function (name) { delete asks[name]; });
+    props.setProperty('SECRET_WARM_ASKS', JSON.stringify(asks));
     if (props.getProperty('SECRET_WARM_ON') === '1') return;
     var has = ScriptApp.getProjectTriggers().some(function (one) { return one.getHandlerFunction() === SECRET_WARM_FN; });
     if (!has) ScriptApp.newTrigger(SECRET_WARM_FN).timeBased().everyMinutes(30).create();
@@ -12750,12 +12758,16 @@ function secretWarmNote_(ask) {
 }
 
 function secretWarm() {
-  var text = PropertiesService.getScriptProperties().getProperty('SECRET_WARM_ASK');
-  if (!text) return;
-  var ask = JSON.parse(text);
+  var asks = {};
+  try { asks = JSON.parse(PropertiesService.getScriptProperties().getProperty('SECRET_WARM_ASKS') || '{}') || {}; } catch (ignore) { return; }
   var today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
-  var until = ask.toToday ? today : ask.until;
-  secretTrack_({ account: ask.account, since: ask.since, until: until, product: ask.product, refresh: true, warm: true });
+  Object.keys(asks).forEach(function (name) {
+    var ask = asks[name];
+    try {
+      secretTrack_({ account: ask.account, since: ask.since, until: ask.toToday ? today : ask.until, product: ask.product,
+        campaignWord: ask.campaignWord, adsetWords: ask.adsetWords, refresh: true, warm: true });
+    } catch (error) { /* 하나가 실패해도 나머지는 받는다 */ }
+  });
 }
 
 function secretWarmRemove() {

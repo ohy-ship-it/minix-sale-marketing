@@ -22194,16 +22194,17 @@ window.setTimeout(gfaWatch, 4000);
 // 광고세트를 **날짜별로** 받아(Code.gs secretTrack_) 일 · 주 · 월로 묶어 본다.
 // 같은 기간 카페24주문 탭의 상품(기본 P0000BHI) 주문도 날짜별로 함께 받는다.
 // 꾸밈은 행사별 결과(종합결과 · 표)와 같고, 발행 소재는 소재별 결과 카드와 같다.
-const personalLjm = document.querySelector('#personal-ljm');
-if (personalLjm) {
+/* 두 사람이 같은 화면을 쓴다 (12/15) — 이정민(플렌더) · 김서영(시프트).
+   cfg: key(저장 이름) · who · title · note · campaignWord · adsetWords(쉼표) */
+const secretTrackView = (personalLjm, cfg) => {
   const escape = perfEscape;
   const num = perfCount;
   const won = perfMoney('KRW');
   const dash = '<span class="tool-blank">—</span>';
   const blank = (value, format) => (value === null ? dash : format(value));
   const ACCOUNT = 'act_370223898721955';
-  const STORE = 'minix-ljm-track-v1';
-  const LAST = 'minix-ljm-last-v1';   // 마지막으로 받은 결과 (다시 열 때 바로 그린다)
+  const STORE = `minix-${cfg.key}-track-v1`;
+  const LAST = `minix-${cfg.key}-last-v1`;   // 마지막으로 받은 결과 (다시 열 때 바로 그린다)
   const today = () => perfYmd(new Date());
   const kept = (() => { try { return JSON.parse(window.localStorage.getItem(STORE) || '{}') || {}; } catch (ignore) { return {}; } })();
   let since = kept.since || '2026-09-01';
@@ -22212,6 +22213,11 @@ if (personalLjm) {
   // 카페24 상품 기본값 — 상품코드 P0000BHI (12/15). 예전 기본값 '플렌더' 로 저장된 것도 새 기본값으로 바꾼다.
   const PRODUCT_DEFAULT = 'P0000BHI';
   let product = kept.product && kept.product !== '플렌더' ? kept.product : PRODUCT_DEFAULT;
+  /* 가져오는 광고세트 기준 (12/15) — 광고세트별 칸에서 바꾼다. 비우면 기본값.
+     캠페인 이름에 campaignWord 가 들고 · 광고세트 이름에 adsetWords(쉼표로 여럿) 중 하나가 든 광고세트 */
+  let campaignWord = kept.campaignWord || cfg.campaignWord;
+  let adsetText = kept.adsetText || cfg.adsetWords;
+  const adsetList = () => adsetText.split(',').map((one) => one.trim()).filter(Boolean);
   let unit = ['day', 'week', 'month'].indexOf(kept.unit) >= 0 ? kept.unit : 'day';
   let dayAt = null;   // 일별 막대 — 보이는 7칸의 첫 자리 (null = 가장 최근 7일)
   const DAY_PAGE = 7;
@@ -22246,7 +22252,7 @@ if (personalLjm) {
 
   const save = () => {
     try {
-      window.localStorage.setItem(STORE, JSON.stringify({ since, until, toToday: until >= today(), product, unit, adSort }));
+      window.localStorage.setItem(STORE, JSON.stringify({ since, until, toToday: until >= today(), product, campaignWord, adsetText, unit, adSort }));
     } catch (ignore) { /* 거들기다 */ }
   };
 
@@ -22553,7 +22559,7 @@ if (personalLjm) {
 
   const adsetTable = () => {
     const list = adsets();
-    if (!list.length) return '<p class="perf-note">이 기간에 돈을 쓴 비밀특가 광고세트가 없습니다.</p>';
+    if (!list.length) return `<p class="perf-note">이 기간에 돈을 쓴 광고세트가 없습니다 — 캠페인 '${escape(campaignWord)}' · 광고세트 '${escape(adsetList().join(' / '))}'</p>`;
     const span = METRICS.length + 2;
     const ready = ads.status === 'ready' && ads.key === adsKey();
     const inner = (set) => {
@@ -22785,9 +22791,15 @@ if (personalLjm) {
         </span>
       </div>
     </div>
-    <p class="perf-note ljm-scope" title="미닉스 메타 계정 · 캠페인 이름에 플렌더 · 광고세트 이름에 비밀특가 또는 secret 이 든 광고세트만 셉니다. 카페24 숫자는 광고 귀속이 아니라 그 상품의 자사몰 주문 전체입니다.">메타 플렌더 · 비밀특가/secret 광고세트 · 카페24는 그 상품 자사몰 주문 전체 · 적재 ${escape(data && data.cafe24 && data.cafe24.lastRun
+    <p class="perf-note ljm-scope" title="미닉스 메타 계정 · 캠페인 이름에 '${escape(campaignWord)}' · 광고세트 이름에 ${escape(adsetList().join(' 또는 '))} 이 든 광고세트만 셉니다 (광고세트별 칸에서 바꿉니다). 카페24 숫자는 애널리틱스 30일 기여 중 utm_content 가 이 광고세트들의 소재명인 것만 더합니다.">메타 캠페인 '${escape(campaignWord)}' · 광고세트 '${escape(adsetList().join(' / '))}' · 카페24는 애널리틱스 30일 기여(소재명 = utm_content) · 적재 ${escape(data && data.cafe24 && data.cafe24.lastRun
     ? new Date(data.cafe24.lastRun).toLocaleString('ko-KR') : '—')}</p>
   </div>`;
+
+  // 가져오는 광고세트 기준 — 캠페인명 · 광고세트명에 든 말 (12/15). 바꾸면 바로 다시 받는다.
+  const ruleTools = () => `<label class="perf-sort" title="캠페인 이름에 이 말이 든 캠페인만 (비우면 '${escape(cfg.campaignWord)}')">캠페인명
+      <input type="search" data-ljm="campaignWord" value="${escape(campaignWord)}" placeholder="${escape(cfg.campaignWord)}" style="width:110px"></label>
+    <label class="perf-sort" title="광고세트 이름에 이 말 중 하나가 든 광고세트만 · 쉼표로 여러 개 · 대소문자 · 띄어쓰기 무시 (비우면 '${escape(cfg.adsetWords)}')">광고세트명
+      <input type="search" data-ljm="adsetText" value="${escape(adsetText)}" placeholder="${escape(cfg.adsetWords)}" style="width:150px"></label>`;
 
   const body = () => {
     if (status === 'error') return `<div class="tool-card perf-error"><b>불러오지 못했습니다.</b><p>${escape(error)}</p></div>`;
@@ -22799,14 +22811,14 @@ if (personalLjm) {
       ${data.cafe24 && data.cafe24.notice ? `<p class="perf-warn">${escape(data.cafe24.notice)}</p>` : ''}
       ${sec('종합결과', `${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값' : ''}`, '', wholeBox())}
       ${sec('기간별 추이', `줄을 누르면 그 ${unit === 'week' ? '주' : '달'}의 일자별 숫자`, units, chart(rows) + periodTable())}
-      ${sec('광고세트별', '카페24 칸 = UTM 세부항목이 광고명과 같은 주문 (30일 기여) · 줄을 누르면 소재 → 카드', '', adsetTable())}
+      ${sec('광고세트별', '카페24 칸 = UTM 세부항목이 광고명과 같은 주문 (30일 기여) · 줄을 누르면 소재 → 카드', ruleTools(), adsetTable())}
       ${sec('발행 소재', '위 기간 · 위 광고세트', adsTools(), adsBlock())}`;
   };
 
   const paint = () => {
     personalLjm.innerHTML = `<div class="tool-head">
-        <h2>이정민 · 광고소재 트래킹 <small>더 플렌더 비밀특가</small></h2>
-        <p>메타 비밀특가 광고세트와 카페24 자사몰 주문을 일별 · 주간 · 월별로 나란히 봅니다.</p>
+        <h2>${escape(cfg.who)} · 광고소재 트래킹 <small>${escape(cfg.title)}</small></h2>
+        <p>${escape(cfg.note)}</p>
       </div>${controls()}${body()}`;
     lucide.createIcons();
   };
@@ -22832,22 +22844,23 @@ if (personalLjm) {
     dayAt = null;   // 기간이 바뀌면 가장 최근 7일부터
     status = 'loading';
     render();
-    const want = `${since}|${until}|${product}`;
+    const wantNow = () => [since, until, product, campaignWord, adsetText].join('|');
+    const want = wantNow();
     // 지난번 받은 값이 이 브라우저에 있으면 먼저 그려 두고, 새 값은 뒤에서 받는다 (12/11 속도)
     if (!data) {
       try {
         const last = JSON.parse(window.localStorage.getItem(LAST) || 'null');
         // 기간이 조금 다르더라도(날이 바뀌어 종료일이 하루 밀렸을 때 등) 같은 상품이면 먼저 그려 둔다 (12/15)
-        if (last && last.data && (last.want === want || String(last.want).split('|')[2] === product)) {
+        if (last && last.data && (last.want === want || String(last.want).split('|').slice(2).join('|') === want.split('|').slice(2).join('|'))) {
           data = last.data;
           data.stale = last.want === want ? true : `${last.data.since} ~ ${last.data.until}`;
           render();
         }
       } catch (ignore) { /* 거들기다 */ }
     }
-    askSheet({ action: 'secretTrack', account: ACCOUNT, since, until, product, refresh: Boolean(refresh) })
+    askSheet({ action: 'secretTrack', account: ACCOUNT, since, until, product, campaignWord, adsetWords: adsetList(), refresh: Boolean(refresh) })
       .then((got) => {
-        if (want !== `${since}|${until}|${product}`) return;
+        if (want !== wantNow()) return;
         try { window.localStorage.setItem(LAST, JSON.stringify({ want, data: got })); } catch (ignore) { /* 너무 크면 안 담는다 */ }
         data = got;
         status = 'ready';
@@ -22855,7 +22868,7 @@ if (personalLjm) {
         render();
       })
       .catch((reason) => {
-        if (want !== `${since}|${until}|${product}`) return;
+        if (want !== wantNow()) return;
         status = 'error';
         error = reason.message;
         render();
@@ -22925,6 +22938,8 @@ if (personalLjm) {
     if (what === 'since') { since = hit.value; load(); }
     else if (what === 'until') { until = hit.value; load(); }
     else if (what === 'product') { product = hit.value.trim() || PRODUCT_DEFAULT; load(); }
+    else if (what === 'campaignWord') { campaignWord = hit.value.trim() || cfg.campaignWord; load(); }
+    else if (what === 'adsetText') { adsetText = hit.value.split(',').map((one) => one.trim()).filter(Boolean).join(', ') || cfg.adsetWords; load(); }
     else if (what === 'adSort') { adSort = hit.value; save(); render(); }
     else if (what === 'brkTable') { det.table = hit.checked; render(); }
     else if (what === 'brk') {
@@ -22943,4 +22958,12 @@ if (personalLjm) {
   };
   new MutationObserver(openOnce).observe(personalLjm, { attributes: true, attributeFilter: ['hidden'] });
   openOnce();
-}
+};
+// 이정민 — 플렌더 비밀특가 (12/11)
+if (document.querySelector('#personal-ljm')) secretTrackView(document.querySelector('#personal-ljm'), {
+  key: 'ljm', who: '이정민', title: '더 플렌더 비밀특가', campaignWord: '플렌더', adsetWords: '비밀특가, secret',
+  note: '메타 비밀특가 광고세트와 카페24 애널리틱스(30일 기여)를 일별 · 주간 · 월별로 나란히 봅니다.' });
+// 김서영 — 시프트 비밀특가 (12/15). 상품 칸은 주문서 참고값이라 기본값을 같이 쓴다
+if (document.querySelector('#personal-ksy')) secretTrackView(document.querySelector('#personal-ksy'), {
+  key: 'ksy', who: '김서영', title: '시프트 비밀특가', campaignWord: '시프트', adsetWords: '비밀특가, secret',
+  note: '메타 비밀특가 광고세트와 카페24 애널리틱스(30일 기여)를 일별 · 주간 · 월별로 나란히 봅니다.' });
