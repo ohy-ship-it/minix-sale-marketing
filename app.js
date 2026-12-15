@@ -22254,7 +22254,7 @@ const secretTrackView = (personalLjm, cfg) => {
 
   const save = () => {
     try {
-      window.localStorage.setItem(STORE, JSON.stringify({ since, until, toToday: until >= today(), product, campaignWord, adsetText, unit, adSort }));
+      window.localStorage.setItem(STORE, JSON.stringify({ since, until, toToday: until >= today(), product, campaignWord, adsetText, unit, adSort, kpi }));
     } catch (ignore) { /* 거들기다 */ }
   };
 
@@ -22413,6 +22413,43 @@ const secretTrackView = (personalLjm, cfg) => {
     </div>`;
   };
   const wholeBox = () => statRows(total(), true);
+
+  /* 목표 KPI (12/15 · 김서영 요청) — 목표를 적으면 종합결과 숫자와 견줘 달성률을 낸다.
+     ROAS · CPS · CVR 은 카페24(애널리틱스 30일 기여) 값과, CTR · CPC · CPM 은 카페24에 없는 지표라 공통(메타) 값과 견준다.
+     높을수록 좋은 지표(ROAS · CVR · CTR)는 실적 ÷ 목표, 낮을수록 좋은 지표(CPS · CPC · CPM)는 목표 ÷ 실적.
+     적은 목표는 이 브라우저에 담는다. */
+  let kpi = (kept.kpi && typeof kept.kpi === 'object') ? kept.kpi : {};
+  const KPI = [
+    { key: 'roas', name: '목표 ROAS', unit: '%', up: true, from: '카페24 ROAS', actual: (s) => perfRatio(s.amount, s.spend), fmt: perfRoas },
+    { key: 'cps', name: '목표 CPS', unit: '원', up: false, from: '카페24 CPS', actual: (s) => perfRatio(s.spend, s.orders), fmt: won },
+    { key: 'cvr', name: '목표 CVR', unit: '%', up: true, from: '카페24 CVR', actual: (s) => perfRatio(s.orders, s.inflow), fmt: perfPercent },
+    { key: 'ctr', name: '목표 CTR', unit: '%', up: true, from: 'CTR', actual: (s) => perfRatio(s.linkClicks, s.impressions), fmt: perfPercent },
+    { key: 'cpc', name: '목표 CPC', unit: '원', up: false, from: 'CPC', actual: (s) => perfRatio(s.spend, s.linkClicks), fmt: won },
+    { key: 'cpm', name: '목표 CPM', unit: '원', up: false, from: 'CPM', actual: (s) => perfRatio(s.spend * 1000, s.impressions), fmt: won },
+  ];
+  const kpiNum = (text) => {
+    const value = Number(String(text === undefined || text === null ? '' : text).replace(/[,\s%원₩]/g, ''));
+    return String(text || '').trim() !== '' && Number.isFinite(value) && value > 0 ? value : null;
+  };
+  // 적은 값 → 견줄 값 (% 지표는 300 을 3.0 으로)
+  const kpiGoal = (one) => { const raw = kpiNum(kpi[one.key]); return raw === null ? null : (one.unit === '%' ? raw / 100 : raw); };
+  const kpiBox = () => {
+    const s = total();
+    return `<div class="bg-stats er-hero ljm-kpi">${KPI.map((one) => {
+      const goal = kpiGoal(one);
+      const real = one.actual(s);
+      const rate = goal === null || real === null || real <= 0 ? null : (one.up ? real / goal : goal / real);
+      const rateText = rate === null ? dash
+        : `<b style="color:${rate >= 1 ? '#16a34a' : '#dc2626'}">${(rate * 100).toFixed(1)}%</b>`;
+      return `<span class="bg-stat">
+        <small>${escape(one.name)}</small>
+        <label style="display:flex;align-items:center;gap:4px">
+          <input type="text" inputmode="decimal" data-ljm="kpi" data-key="${one.key}" value="${escape(kpi[one.key] || '')}"
+            placeholder="목표" style="width:100%;font-size:16px;font-weight:700">${escape(one.unit)}</label>
+        <em>${escape(one.from)} ${blank(real, one.fmt)} · 달성률 ${rateText}</em></span>`;
+    }).join('')}</div>
+    <p class="perf-note">달성률 — ROAS · CVR · CTR 은 실적 ÷ 목표, CPS · CPC · CPM 은 목표 ÷ 실적 (100% 이상이면 달성). ROAS · CPS · CVR 은 카페24(애널리틱스 30일 기여), CTR · CPC · CPM 은 카페24에 없는 지표라 메타 값과 견줍니다. 목표는 이 브라우저에 저장됩니다.</p>`;
+  };
 
   /* 추이 그래프 (12/11) — 광고비(파랑) · 노출수(노랑) · 클릭수(초록) · 판매수(보라)를 한 칸에 나란히.
      단위가 서로 달라(원 · 회 · 건) 막대 높이는 **지표마다 기간 중 가장 큰 값**을 꼭대기로 맞춘다.
@@ -22811,6 +22848,7 @@ const secretTrackView = (personalLjm, cfg) => {
       `<button type="button" class="perf-chip${unit === key ? ' is-on' : ''}" data-ljm="unit" data-unit="${key}">${name}</button>`).join('')}</span>`;
     return `${status === 'loading' ? `<p class="perf-note ljm-busy">${data.stale ? `지난번 받은 값${typeof data.stale === 'string' ? `(${escape(data.stale)})` : ''}을 먼저 보여 드립니다 — 새 값을 받는 중…` : '새로 받는 중…'}</p>` : ''}
       ${data.cafe24 && data.cafe24.notice ? `<p class="perf-warn">${escape(data.cafe24.notice)}</p>` : ''}
+      ${cfg.kpi ? sec('목표 KPI', '카페24 지표 대비 달성률', '', kpiBox()) : ''}
       ${sec('종합결과', `${escape(since)} ~ ${escape(until)}${data.cached ? ' · 담아 둔 값' : ''}`, '', wholeBox())}
       ${sec('기간별 추이', `줄을 누르면 그 ${unit === 'week' ? '주' : '달'}의 일자별 숫자`, units, chart(rows) + periodTable())}
       ${sec('광고세트별', '카페24 칸 = UTM 세부항목이 광고명과 같은 주문 (30일 기여) · 줄을 누르면 소재 → 카드', ruleTools(), adsetTable())}
@@ -22943,6 +22981,7 @@ const secretTrackView = (personalLjm, cfg) => {
     else if (what === 'campaignWord') { campaignWord = hit.value.trim() || cfg.campaignWord; load(); }
     else if (what === 'adsetText') { adsetText = hit.value.split(',').map((one) => one.trim()).filter(Boolean).join(', ') || cfg.adsetWords; load(); }
     else if (what === 'adSort') { adSort = hit.value; save(); render(); }
+    else if (what === 'kpi') { kpi = Object.assign({}, kpi, { [hit.dataset.key]: hit.value.trim() }); save(); render(); }
     else if (what === 'brkTable') { det.table = hit.checked; render(); }
     else if (what === 'brk') {
       const key = hit.dataset.breakdown;
@@ -22968,5 +23007,5 @@ if (document.querySelector('#personal-ljm')) secretTrackView(document.querySelec
 // 김서영 — 시프트 비밀특가 (12/15). 상품 칸은 주문서 참고값이라 기본값을 같이 쓴다
 if (document.querySelector('#personal-ksy')) secretTrackView(document.querySelector('#personal-ksy'), {
   key: 'ksy', who: '김서영', title: '시프트 비밀특가', campaignWord: '시프트', adsetWords: '비밀특가, secret',
-    product: 'P0000BID', oldProducts: ['P0000BHI'],
+    product: 'P0000BID', oldProducts: ['P0000BHI'], kpi: true,
   note: '메타 비밀특가 광고세트와 카페24 애널리틱스(30일 기여)를 일별 · 주간 · 월별로 나란히 봅니다.' });
