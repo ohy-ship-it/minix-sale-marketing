@@ -22554,7 +22554,9 @@ if (personalLjm) {
           ${open ? `<tr class="ljm-adcard"><td colspan="${span}"><div class="creative-grid">${adCard(ad, 'set')}${det.id === String(ad.id) && det.where === 'set' ? detPanel(ad) : ''}</div></td></tr>` : ''}`;
       }).join('');
     };
-    return `<div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
+    const wait = data.cafe24 && !utmOf('')
+      ? '<p class="perf-detail-note is-error">카페24 칸이 — 인 것은 Apps Script 가 아직 옛 판이라서입니다 — Code.gs 를 새 버전으로 배포(build 12/11-10)하면 소재별 카페24 숫자가 붙습니다.</p>' : '';
+    return `${wait}<div class="tool-table-wrap"><table class="tool-table er-split ljm-table">
       <thead><tr><th>광고세트</th><th>집행일</th>${METRICS.map((one) => `<th class="perf-num${tone(one)}"${one.cafe ? ' title="카페24 애널리틱스 UTM 세부항목이 광고명과 같은 줄 · 30일 기여"' : ''}>${escape(one.name)}</th>`).join('')}</tr></thead>
       <tbody>${list.map((row) => {
     const open = Boolean(openSets[row.id]);

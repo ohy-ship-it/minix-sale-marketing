@@ -2357,8 +2357,10 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-legend{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;margin:2px 0 6px}
 .ljm-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .ljm-chart-scroll{overflow-x:auto}
-.ljm-pager{display:flex;align-items:center;gap:6px}
-.ljm-pager>svg{flex:1;min-width:0}
+/* 넓은 화면에서 그래프가 끝없이 커지지 않게 — 원래 크기(960)까지만 늘린다 (12/15) */
+.ljm-chart>svg.viz{display:block;width:100%;max-width:960px;height:auto;margin:0 auto}
+.ljm-pager{display:flex;align-items:center;gap:6px;max-width:1040px;margin:0 auto}
+.ljm-pager>svg{flex:1;min-width:0;height:auto}
 .ljm-arrow{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid var(--line,#e5e7eb);background:#fff;display:grid;place-items:center;cursor:pointer;color:#374151}
 .ljm-arrow:hover:not(:disabled){background:#f3f4f6}
 .ljm-arrow:disabled{opacity:.3;cursor:default}
