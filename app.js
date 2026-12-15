@@ -22211,8 +22211,10 @@ const secretTrackView = (personalLjm, cfg) => {
   // 종료일을 '오늘'로 두었으면 다음 날 열어도 오늘로 민다 — 서버가 미리 받아 둔 값과 같은 조건이 되어 바로 나온다 (12/15)
   let until = kept.toToday || !kept.until ? today() : kept.until;
   // 카페24 상품 기본값 — 상품코드 P0000BHI (12/15). 예전 기본값 '플렌더' 로 저장된 것도 새 기본값으로 바꾼다.
-  const PRODUCT_DEFAULT = 'P0000BHI';
-  let product = kept.product && kept.product !== '플렌더' ? kept.product : PRODUCT_DEFAULT;
+  // 화면마다 기본값이 다르다 — 이정민 P0000BHI · 김서영 P0000BID. 김서영 화면에 예전 기본값(P0000BHI)이 저장돼 있으면 새 기본값으로 (12/15)
+  const PRODUCT_DEFAULT = cfg.product || 'P0000BHI';
+  const OLD_DEFAULTS = ['플렌더'].concat(cfg.oldProducts || []);
+  let product = kept.product && OLD_DEFAULTS.indexOf(kept.product) < 0 ? kept.product : PRODUCT_DEFAULT;
   /* 가져오는 광고세트 기준 (12/15) — 광고세트별 칸에서 바꾼다. 비우면 기본값.
      캠페인 이름에 campaignWord 가 들고 · 광고세트 이름에 adsetWords(쉼표로 여럿) 중 하나가 든 광고세트 */
   let campaignWord = kept.campaignWord || cfg.campaignWord;
@@ -22777,7 +22779,7 @@ const secretTrackView = (personalLjm, cfg) => {
   const controls = () => `<div class="ljm-top"><div class="ljm-controls">
       <div class="perf-filter">
         <label class="perf-sort" title="카페24주문 탭에서 상품명 · 상품코드에 이 말이 든 주문, 또는 상품번호가 같은 주문을 셉니다 (쉼표로 여러 개)">카페24 상품
-          <input type="search" data-ljm="product" value="${escape(product)}" placeholder="비우면 P0000BHI" style="width:160px"></label>
+          <input type="search" data-ljm="product" value="${escape(product)}" placeholder="비우면 ${escape(PRODUCT_DEFAULT)}" style="width:160px"></label>
         <button type="button" class="tool-copy-all" data-ljm="load"${status === 'loading' ? ' disabled' : ''}>
           <i data-lucide="refresh-cw"></i>${status === 'loading' ? '받는 중…' : '조회'}</button>
       </div>
@@ -22966,4 +22968,5 @@ if (document.querySelector('#personal-ljm')) secretTrackView(document.querySelec
 // 김서영 — 시프트 비밀특가 (12/15). 상품 칸은 주문서 참고값이라 기본값을 같이 쓴다
 if (document.querySelector('#personal-ksy')) secretTrackView(document.querySelector('#personal-ksy'), {
   key: 'ksy', who: '김서영', title: '시프트 비밀특가', campaignWord: '시프트', adsetWords: '비밀특가, secret',
+    product: 'P0000BID', oldProducts: ['P0000BHI'],
   note: '메타 비밀특가 광고세트와 카페24 애널리틱스(30일 기여)를 일별 · 주간 · 월별로 나란히 봅니다.' });
