@@ -22244,7 +22244,7 @@ if (personalLjm) {
 
   // ── 묶기 ──────────────────────────────────────────────────────────
   const emptySum = () => ({ spend: 0, impressions: 0, clicks: 0, linkClicks: 0, purchase: 0, revenue: 0,
-    orders: 0, qty: 0, amount: 0, cancelOrders: 0, cancelQty: 0, inflow: 0, caOrders: 0 });
+    orders: 0, qty: 0, amount: 0, cancelOrders: 0, cancelQty: 0, inflow: 0, caOrders: 0, shopOrders: 0, shopAmount: 0 });
   const addMeta = (sum, row) => {
     ['spend', 'impressions', 'clicks', 'linkClicks', 'purchase', 'revenue'].forEach((key) => {
       sum[key] += Number(row[key]) || 0;
@@ -22252,7 +22252,7 @@ if (personalLjm) {
     return sum;
   };
   const addCafe = (sum, row) => {
-    ['orders', 'qty', 'amount', 'cancelOrders', 'cancelQty', 'inflow', 'caOrders'].forEach((key) => { sum[key] += Number(row[key]) || 0; });
+    ['orders', 'qty', 'amount', 'cancelOrders', 'cancelQty', 'inflow', 'caOrders', 'shopOrders', 'shopAmount'].forEach((key) => { sum[key] += Number(row[key]) || 0; });
     return sum;
   };
   // 주는 월요일에 시작한다. 날짜는 글자 그대로 다룬다 (시간대에 밀리지 않게 UTC 로 센다)
@@ -22288,8 +22288,13 @@ if (personalLjm) {
     }
     return out;
   };
-  // 카페24 주문 줄 + 애널리틱스 유입수 줄 (유입수는 광고명이 utm_content 인 줄만 — Code.gs secretInflow_)
-  const cafeRows = () => ((data.cafe24 && data.cafe24.days) || []).concat(((data.cafe24 && data.cafe24.inflow && data.cafe24.inflow.days) || []));
+  /* 카페24 구매수 · 매출은 **애널리틱스(30일 기여)** 값이다 (12/15) — 광고소재 지표라서.
+     이 광고세트들의 광고명이 utm_content 인 줄만 더한다 (Code.gs secretInflow_) — 광고세트별 표와 같은 값.
+     주문서(카페24주문 탭 · 상품 칸) 값은 shopOrders · shopAmount 로 옆에 두고 풀이 글에만 쓴다. */
+  const cafeRows = () => ((data.cafe24 && data.cafe24.days) || []).map((row) => ({ day: row.day,
+    shopOrders: row.orders, shopAmount: row.amount, qty: row.qty, cancelOrders: row.cancelOrders, cancelQty: row.cancelQty }))
+    .concat(((data.cafe24 && data.cafe24.inflow && data.cafe24.inflow.days) || []).map((row) => ({ day: row.day,
+      inflow: row.inflow, caOrders: row.caOrders, orders: row.caOrders, amount: row.caAmount })));
   const periods = () => {
     const map = {};
     allBuckets().forEach((key) => { map[key] = emptySum(); });
@@ -22357,13 +22362,12 @@ if (personalLjm) {
        광고비 · 노출수 · 클릭수 · CPC · CTR · CPM
        (옅은 파랑) 메타 구매전환값 · 메타 구매수 · 메타 ROAS · 메타 CPS · 메타 CVR
        (옅은 노랑) 카페24 매출 · 카페24 구매수 · 카페24 ROAS · 카페24 CPS · 카페24 CVR
-     카페24 구매수 = 정상 주문 건수. 카페24 CVR 분모는 카페24 애널리틱스 유입수다 (12/11) —
+     카페24 구매수 · 매출 = 애널리틱스 30일 기여 합계 (12/15). 카페24 CVR 분모는 카페24 애널리틱스 유입수다 (12/11) —
      이 광고세트들의 광고명이 utm_content 인 유입만 센다. */
   const inflowHint = (s) => {
     const info = (data.cafe24 && data.cafe24.inflow) || {};
     if (info.error) return `유입수를 못 읽음 — ${escape(info.error)}`;
     return `카페24 구매수 ÷ 애널리틱스 유입 ${num(s.inflow)}`
-      + (s.caOrders ? ` · 애널리틱스 구매 ${num(s.caOrders)}건` : '')
       + (info.dataUntil ? ` · ${escape(info.dataUntil.slice(5).replace('-', '/'))}까지 적재` : '');
   };
   /* 종합결과 세 줄. full 이 아니면(기간별 카드) 아래 풀이 글을 빼고 짧게 그린다. */
@@ -22385,8 +22389,8 @@ if (personalLjm) {
       ${statBox('메타 CVR', blank(perfRatio(s.purchase, s.linkClicks), perfPercent), h(`구매수 ÷ 링크클릭 ${num(s.linkClicks)}`))}
     </div>
     <div class="bg-stats er-hero ljm-cafe" style="margin-top:${full ? 8 : 6}px">
-      ${statBox('카페24 매출', won(s.amount), h(`'${escape(data.product || '')}' 상품 · 판매가 × 수량`))}
-      ${statBox('카페24 구매수', num(s.orders), h(`정상 주문 · ${num(s.qty)}개${s.cancelOrders ? ` · 취소·반품 ${num(s.cancelOrders)}건 따로` : ''}`))}
+      ${statBox('카페24 매출', won(s.amount), h(`애널리틱스 30일 기여 · 소재명 = utm_content · 주문서 '${escape(data.product || '')}' ${won(s.shopAmount)}`))}
+      ${statBox('카페24 구매수', num(s.orders), h(`애널리틱스 30일 기여 · 주문서 '${escape(data.product || '')}' 정상 주문 ${num(s.shopOrders)}건`))}
       ${statBox('카페24 ROAS', blank(perfRatio(s.amount, s.spend), perfRoas), h('카페24 매출 ÷ 광고비'))}
       ${statBox('카페24 CPS', blank(perfRatio(s.spend, s.orders), won), h('광고비 ÷ 카페24 구매수'))}
       ${statBox('카페24 CVR', blank(perfRatio(s.orders, s.inflow), perfPercent), h(inflowHint(s)))}
@@ -22396,7 +22400,7 @@ if (personalLjm) {
 
   /* 추이 그래프 (12/11) — 광고비(파랑) · 노출수(노랑) · 클릭수(초록) · 판매수(보라)를 한 칸에 나란히.
      단위가 서로 달라(원 · 회 · 건) 막대 높이는 **지표마다 기간 중 가장 큰 값**을 꼭대기로 맞춘다.
-     판매수는 카페24 구매수(정상 주문). 막대 묶음 위에 카페24 ROAS · CPS 를 적는다. */
+     판매수는 카페24 구매수(애널리틱스 30일 기여). 막대 묶음 위에 카페24 ROAS · CPS 를 적는다. */
   const SERIES = [
     { name: '광고비', color: '#3b82f6', value: (s) => s.spend, fmt: won },
     { name: '노출수', color: '#eab308', value: (s) => s.impressions, fmt: num },
@@ -22515,7 +22519,7 @@ if (personalLjm) {
   };
 
   /* 카페24 칸 (12/11) — 애널리틱스 UTM(카페24UTM30일) 세부항목이 광고명과 같은 줄을 더한다.
-     구매수 · 매출은 애널리틱스 30일 기여 값이다 (위 기간별 표의 카페24 칸은 상품 주문 전체라 다르다). */
+     구매수 · 매출은 애널리틱스 30일 기여 값이다 (12/15 부터 위 종합결과 · 기간별 표의 카페24 칸도 같은 애널리틱스 값을 더한 것이다). */
   const utmOf = (name) => {
     const by = (data.cafe24 && data.cafe24.inflow && data.cafe24.inflow.byAd) || null;
     if (!by) return null;
