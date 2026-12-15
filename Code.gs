@@ -3020,7 +3020,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/15-5';
+var META_MAKE_BUILD = '12/15-6';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -5110,8 +5110,16 @@ function metaCreatives_(payload) {
   } catch (error) { /* 못 읽으면 구매로 둔다 */ }
   creatives.forEach(function (row) { metaPick_(row, slotOf[String(row.adsetId || '')]); });
 
-  fillBigPictures_(creatives, instagram, 'media_url');
+  /* 동영상 소재는 인스타 media_url 이 **영상 파일(mp4)** 이라 <img> 에 넣으면 깨진 그림 아이콘이 뜬다 (12/15).
+     그래서 동영상은 표지부터 찾는다 — 동영상 picture → 인스타 thumbnail_url → 게시물 full_picture. */
+  var igPhoto = {};
+  var igVideo = {};
+  Object.keys(instagram).forEach(function (id) {
+    if (videos[id]) igVideo[id] = instagram[id]; else igPhoto[id] = instagram[id];
+  });
+  fillBigPictures_(creatives, igPhoto, 'media_url');
   fillBigPictures_(creatives, videos, 'picture');
+  fillBigPictures_(creatives, igVideo, 'thumbnail_url');
   fillBigPictures_(creatives, stories, 'full_picture');
 
   // 큰 이미지를 못 찾은 줄은 작은 썸네일이라도 쓴다
