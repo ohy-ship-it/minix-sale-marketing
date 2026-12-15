@@ -22860,11 +22860,37 @@ const secretTrackView = (personalLjm, cfg) => {
       ${sec('발행 소재', '위 기간 · 위 광고세트', adsTools(), adsBlock())}`;
   };
 
+  /* 받는 중 팝업 (12/15) — 가운데에 흐르는 시간을 띄운다. 시간 글자만 0.1초마다 고친다 (다시 그리면 입력칸이 튄다). */
+  let loadStart = 0;
+  let loadTick = 0;
+  let waitHidden = false;
+  const waitText = () => `${((Date.now() - loadStart) / 1000).toFixed(1)}초`;
+  const waitPop = () => (status !== 'loading' || waitHidden ? '' : `<div class="perf-wait-back" data-ljm="waitClose"></div>
+      <div class="perf-wait" role="status" aria-live="polite">
+        <div class="perf-wait-head">
+          <i data-lucide="loader-circle"></i>
+          <span><b>메타 · 카페24 숫자를 받는 중</b>
+            <small><span data-ljm-time>${waitText()}</span> 지났습니다</small></span>
+        </div>
+        <p class="perf-wait-note">${data && data.stale ? '뒤에는 지난번 받은 값이 먼저 보입니다. 새 값이 오면 바로 바뀝니다.'
+          : '처음 열거나 기간 · 광고세트 기준을 바꾸면 조금 오래 걸립니다.'}</p>
+        <button type="button" class="perf-wait-hide" data-ljm="waitClose">닫고 기다리기</button>
+      </div>`);
+  const tickOff = () => { if (loadTick) { window.clearInterval(loadTick); loadTick = 0; } };
+  const tickOn = () => {
+    if (loadTick) return;
+    loadTick = window.setInterval(() => {
+      if (status !== 'loading') { tickOff(); return; }
+      const box = personalLjm.querySelector('[data-ljm-time]');
+      if (box) box.textContent = waitText();
+    }, 100);
+  };
+
   const paint = () => {
     personalLjm.innerHTML = `<div class="tool-head">
         <h2>${escape(cfg.who)} · 광고소재 트래킹 <small>${escape(cfg.title)}</small></h2>
         <p>${escape(cfg.note)}</p>
-      </div>${controls()}${body()}`;
+      </div>${controls()}${body()}${waitPop()}`;
     lucide.createIcons();
   };
   const render = () => {
@@ -22888,6 +22914,9 @@ const secretTrackView = (personalLjm, cfg) => {
     save();
     dayAt = null;   // 기간이 바뀌면 가장 최근 7일부터
     status = 'loading';
+    loadStart = Date.now();
+    waitHidden = false;
+    tickOn();
     render();
     const wantNow = () => [since, until, product, campaignWord, adsetText].join('|');
     const want = wantNow();
@@ -22936,6 +22965,7 @@ const secretTrackView = (personalLjm, cfg) => {
     if (!hit) return;
     const what = hit.dataset.ljm;
     if (what === 'load') load(true);
+    else if (what === 'waitClose') { waitHidden = true; render(); }
     else if (what === 'range') {
       const days = hit.dataset.days;
       until = today();
