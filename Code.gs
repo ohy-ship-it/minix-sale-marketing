@@ -2422,7 +2422,8 @@ var GRAPH_URL = 'https://graph.facebook.com/v21.0';
 // 결과로 세는 행동 (구매 · 장바구니 · 리드).
 // 한 묶음에서는 먼저 잡히는 것 하나만 센다. omni_* 와 픽셀 이벤트가 겹쳐 두 번 세지 않게 한다.
 var RESULT_GROUPS = [
-  /* 구매는 **'공유 항목이 포함된 구매'(purchase)** 를 맨 앞에 둔다 — 메타 관리자 화면에서
+  /* (12/15) 협력광고 계정은 이 목록을 catalog_segment_actions 에 대고 센다 (metaCounts_).
+     구매는 **purchase** 를 맨 앞에 둔다 — 메타 관리자 화면에서
      보는 그 칸이다. 광고 게시물이 공유돼 일어난 구매까지 든다.
      omni_purchase 를 먼저 보면 그 몫이 빠져 화면보다 적게 나온다.
      purchaseValue_ 도 이 차례를 그대로 쓰므로 전환값(구매매출)도 같은 자리에서 온다. */
@@ -3019,7 +3020,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/15-1';
+var META_MAKE_BUILD = '12/15-2';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -3885,7 +3886,7 @@ function metaReport_(payload) {
   }
 
   var range = JSON.stringify({ since: since, until: until });
-  var fields = 'campaign_id,campaign_name,objective,spend,impressions,clicks,inline_link_clicks,'
+  var fields = 'account_id,campaign_id,campaign_name,objective,spend,impressions,clicks,inline_link_clicks,'
     + 'reach,frequency,'
     + 'actions,catalog_segment_actions,action_values,catalog_segment_value';
 
@@ -4105,24 +4106,35 @@ function metaWindows_(row) {
   return out;
 }
 
-/* 협력광고(CPAS) — **'공유 항목이 포함된 구매'** 를 먼저 쓴다 (12/15).
-   협력광고는 판매처(CJ · 컬리 …) 픽셀로 재서, actions 의 purchase 에는 그 사이트에서
-   일어난 **모든 구매**가 든다. 우리 제품(공유 항목)이 든 구매는 catalog_segment_actions 로 따로 온다.
-   예전에는 actions 를 먼저 봐서 협력광고도 판매처 전체 구매가 결과로 잡혔다.
-   그래서 구매 · 장바구니는 catalog_segment_actions 에 그 칸이 있으면 그 값을 쓰고,
-   없을 때만 actions 를 쓴다 (둘을 더하면 같은 전환을 두 번 센다).
-   우리 픽셀로 재는 일반 캠페인은 catalog_segment_actions 가 안 와서 그대로다. */
-var META_SHARED_FIRST = { purchase: true, addToCart: true };
+/* 구매 · 장바구니를 어느 칸에서 세나 — **계정으로 가른다** (12/15).
+   미닉스 계정   우리 픽셀이라 actions 의 purchase(구매) 를 쓴다.
+   그 밖의 계정  모두 협력광고(CPAS)다. 판매처(CJ · 컬리 …) 픽셀로 재서 actions 에는 그 사이트의
+                **모든 구매**가 든다. 그래서 catalog_segment_actions — 관리자 화면의
+                '공유 항목이 포함된 구매' — 만 쓴다 (없으면 0, 판매처 전체 구매로 대신하지 않는다).
+   미닉스도 카탈로그 광고를 돌리면 catalog_segment_actions 가 오는데, 그건 카탈로그 상품이 든
+   구매만이라 구매보다 적다. 그래서 '그 칸이 있으면 쓴다' 로 가르지 않고 계정으로 가른다.
+   줄의 계정은 insights 의 account_id 로 안다 (없으면 요청의 계정). 둘 다 모르면 예전처럼
+   공유 항목 칸이 있으면 그것을 쓴다. */
+var META_OWN_ACCOUNTS = { '370223898721955': true };   // 미닉스
+var META_SHARED_KEYS = { purchase: true, addToCart: true };
+
+// 협력광고 계정 줄인가 — true · false · null(모름)
+function metaShared_(row) {
+  var id = String((row && row.account_id) || META_TOKEN_ACCOUNT || '').replace(/^act_/, '');
+  if (!id) return null;
+  return !META_OWN_ACCOUNTS[id];
+}
 
 function metaCounts_(row, field) {
   var counted = countResults_(row ? row.actions : null, field);
   var catalog = countResults_(row ? row.catalog_segment_actions : null, field);
+  var shared = metaShared_(row);
   var out = {};
   RESULT_GROUPS.forEach(function (group) {
     var key = group.key;
-    var first = META_SHARED_FIRST[key] ? catalog : counted;
-    var second = META_SHARED_FIRST[key] ? counted : catalog;
-    out[key] = first.has[key] ? first[key] : second[key];
+    if (META_SHARED_KEYS[key] && shared === true) { out[key] = catalog[key]; return; }
+    if (META_SHARED_KEYS[key] && shared === null && catalog.has[key]) { out[key] = catalog[key]; return; }
+    out[key] = counted.has[key] ? counted[key] : catalog[key];
   });
   return out;
 }
@@ -4149,8 +4161,10 @@ function purchaseValue_(row, field) {
   var types = [];
   RESULT_GROUPS.forEach(function (group) { if (group.key === 'purchase') types = group.types; });
   // 개수와 같은 자리 — 개수를 공유 항목 쪽에서 셌으면 금액도 그쪽(catalog_segment_value)부터 (metaCounts_)
-  var shared = countResults_(row.catalog_segment_actions, field).has.purchase;
-  var lists = shared ? [row.catalog_segment_value, row.action_values] : [row.action_values, row.catalog_segment_value];
+  var shared = metaShared_(row);
+  var lists = shared === true ? [row.catalog_segment_value]
+    : (shared === null && countResults_(row.catalog_segment_actions, field).has.purchase)
+      ? [row.catalog_segment_value, row.action_values] : [row.action_values, row.catalog_segment_value];
   for (var at = 0; at < lists.length; at += 1) {
     var list = lists[at];
     if (!list || !list.length) continue;
@@ -4194,7 +4208,7 @@ function metaPeek_(payload) {
   var got = graphMany_(accounts.map(function (id) {
     return { key: id, path: '/' + id + '/insights', params: {
       level: 'campaign', limit: 20, time_range: JSON.stringify({ since: since, until: until }),
-      fields: 'campaign_name,spend,actions,catalog_segment_actions,action_values,catalog_segment_value',
+      fields: 'account_id,campaign_name,spend,actions,catalog_segment_actions,action_values,catalog_segment_value',
       filtering: JSON.stringify([{ field: 'campaign.name', operator: 'CONTAIN', value: word }]),
       use_unified_attribution_setting: 'true', action_attribution_windows: META_WINDOWS.join(',') } };
   }));
@@ -4207,7 +4221,7 @@ function metaPeek_(payload) {
       rows.push({ account: id, campaign: row.campaign_name, spend: row.spend,
         actions: keep(row.actions), catalog: keep(row.catalog_segment_actions),
         values: keep(row.action_values), catalogValues: keep(row.catalog_segment_value),
-        counted: metaCounts_(row, null).purchase, revenue: purchaseValue_(row, null) });
+        shared: metaShared_(row), counted: metaCounts_(row, null).purchase, revenue: purchaseValue_(row, null) });
     });
   });
   return { ok: true, word: word, since: since, until: until, build: META_MAKE_BUILD, rows: rows };
@@ -5023,7 +5037,7 @@ function metaCreatives_(payload) {
   var range = JSON.stringify({ since: since, until: until });
   var ask = {
     level: 'ad',
-    fields: 'ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,'
+    fields: 'account_id,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,'
       + 'reach,frequency,'
       + 'inline_link_clicks,actions,catalog_segment_actions,action_values,catalog_segment_value,'
       + 'video_avg_time_watched_actions,video_p25_watched_actions,'
@@ -6988,7 +7002,7 @@ function metaBreakdownRows_(rows, name, window) {
   }));
 }
 
-var META_BREAKDOWN_FIELDS = 'spend,impressions,clicks,inline_link_clicks,reach,frequency,'
+var META_BREAKDOWN_FIELDS = 'account_id,spend,impressions,clicks,inline_link_clicks,reach,frequency,'
   + 'actions,catalog_segment_actions,action_values,catalog_segment_value';
 
 /* 상세는 **여러 소재를 한꺼번에** 받는다 (ads=번호,번호,…).
@@ -12647,7 +12661,7 @@ function secretTrack_(payload) {
   });
   lap('find');
 
-  var fields = 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,reach,frequency,'
+  var fields = 'account_id,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,reach,frequency,'
     + 'inline_link_clicks,actions,catalog_segment_actions,action_values,catalog_segment_value';
   var daily = function (id) {
     return { fields: fields, time_range: JSON.stringify({ since: since, until: until }), time_increment: 1,
