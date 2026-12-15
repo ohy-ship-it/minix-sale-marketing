@@ -3020,7 +3020,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/15-6';
+var META_MAKE_BUILD = '12/15-7';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12661,12 +12661,15 @@ function secretTrack_(payload) {
   took.metaCached = meta.cached;
   lap('meta');
 
-  var book = SpreadsheetApp.openById(SHEET_ID);
-  var cafe = secretCafe24Days_(since, until, product, book);
+  // 카페24 두 탭도 메타처럼 넓은 기간을 날짜별로 담아 두고 잘라 쓴다 (12/15 속도 — 한 번에 15초 넘게 걸렸다)
+  var book = null;
+  var openBook = function () { if (!book) book = SpreadsheetApp.openById(SHEET_ID); return book; };
+  var fresh = !!payload.warm;   // 30분마다 미리 받기만 시트를 새로 읽는다. 카페24가 새로 쌓이면 열쇠가 바뀌어 저절로 새로 읽는다
+  var cafe = secretCafe24Wide_(since, until, product, openBook, fresh);
   lap('cafe24');
   // 카페24 애널리틱스 유입수 — 이 광고세트들의 광고명이 utm_content 인 줄만 (12/11)
   try {
-    cafe.inflow = secretInflow_(adNames, since, until, book);
+    cafe.inflow = secretInflowWide_(meta.allAds, adNames, since, until, openBook, fresh);
   } catch (error) {
     cafe.inflow = { days: [], byAd: {}, ads: 0, error: String((error && error.message) || error) };
   }
@@ -12711,8 +12714,86 @@ function secretMeta_(account, campaignWord, adsetWords, since, until, refresh) {
   var live = {};
   days.forEach(function (one) { live[one.adsetId] = true; });
   var setAds = {};
-  Object.keys(wide.setAds || {}).forEach(function (id) { if (live[id]) setAds[id] = wide.setAds[id]; });
-  return { days: days, setAds: setAds, cached: cached };
+  var allAds = {};
+  Object.keys(wide.setAds || {}).forEach(function (id) {
+    if (live[id]) setAds[id] = wide.setAds[id];
+    (wide.setAds[id] || []).forEach(function (name) { allAds[name] = true; });
+  });
+  return { days: days, setAds: setAds, allAds: allAds, cached: cached };
+}
+
+/* 카페24 넓게 담아 두기 (12/15) — 오늘부터 SECRET_WIDE_DAYS 일 전 ~ 오늘을 날짜별로 한 번 세어 담아 두고
+   고른 기간만 잘라 준다. 열쇠에 카페24 마지막 적재 시각이 들어 있어 새로 쌓이면 저절로 다시 센다.
+   담아 둔 날짜별 숫자를 더하는 것이라 기간마다 시트를 읽은 것과 숫자가 같다. */
+function secretWideRange_(since, until) {
+  var today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+  var from = Utilities.formatDate(new Date(Date.now() - SECRET_WIDE_DAYS * 86400000), 'Asia/Seoul', 'yyyy-MM-dd');
+  return { from: since < from ? since : from, to: until > today ? until : today };
+}
+
+function secretWideKey_(name, parts) {
+  return name + '|' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+    parts.concat([META_MAKE_BUILD]).join('|'), Utilities.Charset.UTF_8));
+}
+
+function secretCafe24Wide_(since, until, product, openBook, fresh) {
+  var cache = CacheService.getScriptCache();
+  var key = secretWideKey_('secretC24', [product, cafe24Prop_('CAFE24_LAST_RUN')]);
+  var wide = null;
+  if (!fresh) {
+    try { wide = JSON.parse(cacheGet_(cache, key) || 'null'); } catch (ignore) { wide = null; }
+    if (wide && !(wide.from <= since && wide.to >= until)) wide = null;
+  }
+  if (!wide) {
+    var range = secretWideRange_(since, until);
+    wide = secretCafe24Days_(range.from, range.to, product, openBook());
+    wide.from = range.from;
+    wide.to = range.to;
+    cachePut_(cache, key, JSON.stringify(wide), 21600);
+  }
+  return { days: wide.days.filter(function (one) { return one.day >= since && one.day <= until; }),
+    lastRun: wide.lastRun, dataSince: wide.dataSince, dataUntil: wide.dataUntil, notice: wide.notice };
+}
+
+// allAds — 넓은 기간 광고세트들의 광고명 전부 (담아 둘 때 쓴다) · adNames — 고른 기간 광고세트의 광고명 (잘라 낼 때 쓴다)
+function secretInflowWide_(allAds, adNames, since, until, openBook, fresh) {
+  var names = Object.keys(allAds || {}).sort();
+  Object.keys(adNames).forEach(function (name) { if (!allAds || !allAds[name]) names.push(name); });
+  var cache = CacheService.getScriptCache();
+  var key = secretWideKey_('secretCA', [names.join(','), cafe24Prop_('CAFE24_CA_LAST_RUN')]);
+  var wide = null;
+  if (!fresh) {
+    try { wide = JSON.parse(cacheGet_(cache, key) || 'null'); } catch (ignore) { wide = null; }
+    if (wide && !(wide.from <= since && wide.to >= until)) wide = null;
+  }
+  if (!wide) {
+    var range = secretWideRange_(since, until);
+    var every = {};
+    names.forEach(function (name) { every[name] = true; });
+    wide = secretInflow_(every, range.from, range.to, openBook(), true);
+    wide.from = range.from;
+    wide.to = range.to;
+    delete wide.byAd;
+    delete wide.days;
+    cachePut_(cache, key, JSON.stringify(wide), 21600);
+  }
+  var out = { days: [], byAd: {}, ads: Object.keys(adNames).length, lastRun: wide.lastRun,
+    dataSince: wide.dataSince, dataUntil: wide.dataUntil };
+  Object.keys(wide.dayAd || {}).sort().forEach(function (day) {
+    if (day < since || day > until) return;
+    var sum = null;
+    var row = wide.dayAd[day];
+    Object.keys(row).forEach(function (name) {
+      if (!adNames[name]) return;
+      var v = row[name];   // [유입수, 구매건수, 매출액]
+      if (!sum) sum = { day: day, inflow: 0, caOrders: 0, caAmount: 0 };
+      sum.inflow += v[0]; sum.caOrders += v[1]; sum.caAmount += v[2];
+      if (!out.byAd[name]) out.byAd[name] = { inflow: 0, caOrders: 0, caAmount: 0 };
+      out.byAd[name].inflow += v[0]; out.byAd[name].caOrders += v[1]; out.byAd[name].caAmount += v[2];
+    });
+    if (sum) out.days.push(sum);
+  });
+  return out;
 }
 
 function secretMetaFetch_(account, campaignWord, adsetWords, since, until) {
@@ -12836,7 +12917,7 @@ function secretWarmRemove() {
    콘텐츠 칸이 똑같은 줄만 더한다 (대소문자 · 앞뒤 띄어쓰기는 무시).
    함께 오는 구매건수 · 매출액은 애널리틱스가 30일 기여로 센 값이다.
    탭이 5만 줄이 넘어 **쓰는 칸만** 따로 읽는다 (11칸을 통째로 읽으면 20초 걸렸다). */
-function secretInflow_(adNames, since, until, book) {
+function secretInflow_(adNames, since, until, book, withDayAd) {
   // byAd — 세부항목(= 광고명, 소문자)마다 기간 합계. 광고세트별 표의 소재 줄 · 광고세트 줄에 쓴다 (12/11)
   var out = { days: [], byAd: {}, ads: Object.keys(adNames).length, lastRun: cafe24Prop_('CAFE24_CA_LAST_RUN'),
     dataSince: '', dataUntil: '' };
@@ -12875,6 +12956,14 @@ function secretInflow_(adNames, since, until, book) {
     out.byAd[name].inflow += Number(nums[at][3]) || 0;
     out.byAd[name].caOrders += Number(nums[at][2]) || 0;
     out.byAd[name].caAmount += Number(nums[at][0]) || 0;
+    if (withDayAd) {   // 날짜 · 광고명마다 [유입수, 구매건수, 매출액] — 넓게 담아 두고 기간만 잘라 쓸 때 (12/15)
+      if (!out.dayAd) out.dayAd = {};
+      if (!out.dayAd[day]) out.dayAd[day] = {};
+      var cell = out.dayAd[day][name] || (out.dayAd[day][name] = [0, 0, 0]);
+      cell[0] += Number(nums[at][3]) || 0;
+      cell[1] += Number(nums[at][2]) || 0;
+      cell[2] += Number(nums[at][0]) || 0;
+    }
   });
   out.days = Object.keys(byDay).sort().map(function (day) { return byDay[day]; });
   return out;
