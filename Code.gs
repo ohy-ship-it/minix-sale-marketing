@@ -1550,7 +1550,7 @@ function weeklyDoneNotify_(week, part, name, grid) {
 var WEEKLY_REMIND_FN = 'weeklyRemindRun';
 var WEEKLY_REMIND_URL = 'https://minix-salemarketing.web.app/#weekly';
 // [요일, 시] — 화요일 오후 3시 · 수요일 오전 11시 (12/16 정정)
-var WEEKLY_REMIND_TIMES = [[ScriptApp.WeekDay.TUESDAY, 15], [ScriptApp.WeekDay.WEDNESDAY, 11]];
+var WEEKLY_REMIND_TIMES = [['TUESDAY', 15], ['WEDNESDAY', 11]];
 
 function weeklyRemindText_() {
   var now = new Date();
@@ -1624,7 +1624,7 @@ function weeklyRemindInstall() {
     weeklyRemindClear_();
     WEEKLY_REMIND_TIMES.forEach(function (one) {
       ScriptApp.newTrigger(WEEKLY_REMIND_FN).timeBased()
-        .onWeekDay(one[0]).atHour(one[1]).nearMinute(0).inTimezone('Asia/Seoul').create();
+        .onWeekDay(ScriptApp.WeekDay[one[0]]).atHour(one[1]).nearMinute(0).inTimezone('Asia/Seoul').create();
     });
   } catch (error) {
     return bsInspectAlert_('트리거를 걸지 못했습니다.' + BR2 + String((error && error.message) || error) + BR2
@@ -3128,7 +3128,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-1';
+var META_MAKE_BUILD = '12/16-2';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
