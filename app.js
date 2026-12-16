@@ -18626,7 +18626,7 @@ if (budgetPlanView) {
       note: '프로모션과 상관없이 달마다 나가는 돈입니다' },
     project: { field: 'project', name: '프로젝트비용', subject: '프로젝트비용이', listId: 'bg-project-items',
       items: () => projectItemList(), remember: (text) => projectItemRemember(text),
-      note: '프로젝트 단위로 나가는 돈입니다 (제작 · 촬영 · 대행 …)' },
+      note: '' },   // 제목 옆 설명은 두지 않는다 (12/16 요청)
   };
   const costKind = (kind) => COST_KINDS[kind] || COST_KINDS.fixed;
   const costRows = (kind) => {
@@ -19854,12 +19854,6 @@ if (budgetPlanView) {
       ? ` · 애드부스트 성과 시트 최종 적재 <b>${escape(gfa)}</b>` : ''}`;
   };
 
-  // 비밀특가 줄을 메타에서 마지막으로 받은 때
-  const projectStamp = () => {
-    const got = plan.projectAt && clockText(plan.projectAt.at);
-    return got ? ` · 비밀특가는 메타에서 받음 <b>${escape(got)}</b>` : '';
-  };
-
   const costCard = (kind) => {
     const info = costKind(kind);
     const rows = costRows(kind);
@@ -19867,7 +19861,7 @@ if (budgetPlanView) {
     const spare = sum.plan - sum.used;
     const wide = editing ? 10 : 8;   // 고칠 때는 손잡이 · 지우기 두 칸이 더 붙는다
     return `<div class="tool-list-head bg-title"><h3>${escape(info.name)}
-      <small>${escape(info.note)}${kind === 'fixed' ? fixedStamp() : ''}${kind === 'project' ? projectStamp() : ''}</small></h3></div>
+      ${info.note ? `<small>${escape(info.note)}${kind === 'fixed' ? fixedStamp() : ''}</small>` : ''}</h3></div>
     <div class="tool-card">
       <div class="bg-stats">
         ${statBox('사용예정', eok(sum.plan), sum.plan ? won(sum.plan) : (editing ? '적어 주세요' : '아직 없습니다'))}
