@@ -28,7 +28,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(errors="replace", line_buffering=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from get_gfa_report import (ADSET_LIST_PATH, CREATIVE_INSPECTION, CREATIVE_LIST_PATH,  # noqa: E402
+from get_gfa_report import (ADSET_LIST_PATH, CAMPAIGN_LIST_PATH, CREATIVE_INSPECTION, CREATIVE_LIST_PATH,  # noqa: E402
                             DEFAULT_ACCOUNT, MAX_PAGES, ORIGIN, SHEET_ENDPOINT,
                             api, attach_driver, list_all, logged_in_cookie, note,
                             push_key, rows_of)
@@ -74,17 +74,18 @@ def load_running() -> bool:
 
 
 def creatives(driver, account: str) -> list:
-    """켜져 있는 광고그룹의 소재와 검수상태.
+    """켜져 있는 캠페인 아래, 상태가 '운영가능'(RUNNABLE)인 광고그룹의 소재와 검수상태.
 
-    소재 목록은 광고그룹 단위로만 물을 수 있다. 꺼졌거나 지운 광고그룹은 건너뛴다 —
-    기간이 끝난 광고그룹(TERMINATED)도 건너뛴다. 켜진 채 끝난 것이 절반이라(12/16 · 813개 중 378개)
-    거기 소재가 반려돼도 나가지 않으니 알릴 일이 아니고, 부르는 횟수도 줄어든다.
+    소재 목록은 광고그룹 단위로만 물을 수 있다. 시작전 · 학습중 · 종료 · 타겟 비활성 같은
+    다른 상태의 광고그룹은 보지 않는다 (12/16 요청 — 켜진 캠페인 중 운영가능만).
     키는 초안 번호(no)다. realCreativeNo 는 승인 전에는 비어 있다가 생겨서, 그걸 쓰면
     검수중 → 승인 이 '새 소재' 로 보여 '검수중 → 승인' 대신 '승인' 만 나간다.
     """
+    live = {str(row.get("no")) for row in list_all(driver, CAMPAIGN_LIST_PATH.format(account=account))
+            if row.get("activated") and not row.get("deleted")}
     adsets = [row for row in list_all(driver, ADSET_LIST_PATH.format(account=account))
-              if row.get("no") is not None and row.get("activated") and not row.get("deleted")
-              and row.get("status") != "TERMINATED"]
+              if row.get("no") is not None and not row.get("deleted")
+              and str(row.get("campaignNo")) in live and row.get("status") == "RUNNABLE"]
     out, failed = [], 0
     for adset in adsets:
         for page in range(MAX_PAGES):
@@ -110,7 +111,7 @@ def creatives(driver, account: str) -> list:
                 })
             if not rows or not isinstance(body, dict) or body.get("last", True):
                 break
-    print(f"  광고그룹 {len(adsets)}개 · 소재 {len(out)}건" + (f" · 못 읽은 광고그룹 {failed}개" if failed else ""))
+    print(f"  켜진 캠페인 {len(live)}개 · 운영가능 광고그룹 {len(adsets)}개 · 소재 {len(out)}건" + (f" · 못 읽은 광고그룹 {failed}개" if failed else ""))
     return out
 
 
@@ -156,7 +157,7 @@ def run(force: bool = False, account: str = DEFAULT_ACCOUNT) -> int:
         return 1
 
     if not rows:
-        note(LOG, "건너뜀 · 소재를 하나도 못 읽었습니다")
+        note(LOG, "건너뜀 · 볼 소재가 없습니다 (켜진 캠페인에 운영가능 광고그룹이 없거나 못 읽음)")
         return 1
     try:
         answer = push(rows)
