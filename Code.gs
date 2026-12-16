@@ -2736,9 +2736,15 @@ function handleAction_(payload) {
    못 만든다 (복사도 막힌다). 11/27 전처럼 그 픽셀 권한이 있는 사람에게서 나온 토큰을 그 계정에만 쓴다.
    handleAction_ 가 요청의 account 로 정해 둔다 (실행마다 새로 시작하므로 다른 요청에 새지 않는다). */
 var META_TOKEN_ACCOUNT = '';
+// 영상 올리기가 계정 토큰으로 막혀 다른 토큰(속성 이름)으로 올렸을 때 그 이름 (metaVideoStart_)
+var META_TOKEN_OVERRIDE = '';
 
 function metaToken_() {
   var props = PropertiesService.getScriptProperties();
+  if (META_TOKEN_OVERRIDE) {
+    var picked = cleanToken_(props.getProperty(META_TOKEN_OVERRIDE));
+    if (picked) return picked;
+  }
   if (META_TOKEN_ACCOUNT) {
     var own = cleanToken_(props.getProperty('META_ACCESS_TOKEN_' + META_TOKEN_ACCOUNT));
     if (own) return own;
@@ -3151,7 +3157,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-4';
+var META_MAKE_BUILD = '12/16-5';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -3812,24 +3818,72 @@ function metaVideoStart_(payload) {
   if (size <= 0) throw new Error('영상 크기를 알 수 없습니다.');
   var target = '/' + account + '/advideos';
   var note = '';
-  var body;
+  var body = null;
+  var used = '';     // 다른 토큰으로 올렸으면 그 속성 이름
+  var why = [];
+  var short = function (error) {
+    return String((error && error.message) || error).replace(/ — 광고를 만들려면[^]*$/, '').slice(0, 200);
+  };
   try {
     body = graphPost_(target, { upload_phase: 'start', file_size: size });
   } catch (error) {
-    /* 페이지 토큰(옛 토큰)은 광고 계정 영상함에 못 올린다 — 'An unknown error' 로만 돌아온다 (12/10).
-       대신 그 페이지의 영상함에 **게시하지 않은 영상**으로 올린다. 광고 소재는 페이지 영상 번호로도 만들 수 있다.
-       페이지 토큰이 아니면 다른 길이 없으니 원래 오류를 그대로 올린다. */
+    why.push('계정 토큰 → 광고 계정 영상함: ' + short(error));
+  }
+  /* 페이지 토큰(옛 토큰)은 광고 계정 영상함에 못 올린다 — 'An unknown error' 로만 돌아온다 (12/10).
+     ① 스크립트 속성에 있는 **다른 메타 토큰**(META_ACCESS_TOKEN · META_ACCESS_TOKEN_<계정>)으로 광고 계정 영상함에 올려 본다.
+        시스템 사용자(자동화) 토큰이면 들어간다. 광고 계정 영상함에 있으면 어느 토큰으로 광고를 만들어도 쓸 수 있다.
+     ② 그래도 안 되면 그 페이지 영상함에 게시 안 함으로 올린다 — 페이지 토큰에 영상 게시 권한이 있어야 한다
+        (없으면 '(#100) No permission to publish the video', 12/16 네이버 계정). */
+  if (!body) {
+    var props = PropertiesService.getScriptProperties().getProperties();
+    var seen = {};
+    seen[metaToken_()] = true;
+    Object.keys(props).filter(function (name) { return /^META_ACCESS_TOKEN(_\d+)?$/.test(name); })
+      .forEach(function (name) {
+        if (body) return;
+        var value = cleanToken_(props[name]);
+        if (!value || seen[value]) return;
+        seen[value] = true;
+        META_TOKEN_OVERRIDE = name;
+        try {
+          body = graphPost_(target, { upload_phase: 'start', file_size: size });
+          used = name;
+          note = '계정 토큰으로는 영상을 못 올려 ' + name + ' 토큰으로 광고 계정 영상함에 올립니다';
+        } catch (error) {
+          why.push(name + ' → 광고 계정 영상함: ' + short(error));
+        }
+        META_TOKEN_OVERRIDE = '';
+      });
+  }
+  if (!body) {
     var page = metaTokenPage_();
-    if (!page.id) throw error;
-    target = '/' + page.id + '/videos';
-    body = graphPost_(target, { upload_phase: 'start', file_size: size });
-    note = '광고 계정에 못 올려 페이지 「' + (page.name || page.id) + '」 영상함에 게시 안 함으로 올립니다';
+    if (page.id) {
+      try {
+        target = '/' + page.id + '/videos';
+        body = graphPost_(target, { upload_phase: 'start', file_size: size });
+        note = '광고 계정에 못 올려 페이지 「' + (page.name || page.id) + '」 영상함에 게시 안 함으로 올립니다';
+      } catch (error) {
+        why.push('페이지 「' + (page.name || page.id) + '」 영상함: ' + short(error));
+      }
+    }
+  }
+  if (!body) {
+    throw new Error('영상을 올릴 곳이 없습니다 — 이 계정(' + account + ')에 쓰는 토큰은 '
+      + '광고 계정 영상함에도, 페이지 영상함에도 영상을 올릴 권한이 없습니다 (그림 광고는 그대로 됩니다). '
+      + '영상까지 하려면 스크립트 속성 META_ACCESS_TOKEN_' + account.replace(/^act_/, '')
+      + ' 에 이 광고 계정 권한이 있는 시스템 사용자(자동화) 토큰 또는 사용자 토큰(ads_management)을 넣어 주세요. '
+      + '[서버 ' + META_MAKE_BUILD + ' · 써 본 길 — ' + why.join(' | ') + ']');
   }
   if (!body.upload_session_id || !body.video_id) {
     throw new Error('영상 올릴 자리를 받지 못했습니다: ' + JSON.stringify(body).slice(0, 200));
   }
-  // 조각 · 마무리도 같은 곳으로 보내야 한다. 화면은 몰라도 되게 세션으로 기억해 둔다.
-  CacheService.getScriptCache().put('metaVideoTarget:' + body.upload_session_id, target, 21600);
+  // 조각 · 마무리도 같은 곳 · 같은 토큰으로 보내야 한다. 화면은 몰라도 되게 세션으로 기억해 둔다.
+  var cache = CacheService.getScriptCache();
+  cache.put('metaVideoTarget:' + body.upload_session_id, target, 21600);
+  if (used) {
+    cache.put('metaVideoToken:' + body.upload_session_id, used, 21600);
+    cache.put('metaVideoToken:v' + body.video_id, used, 21600);
+  }
   return { ok: true, source: 'meta', session: String(body.upload_session_id),
     video: String(body.video_id), start: Number(body.start_offset || 0),
     end: Number(body.end_offset || 0), note: note };
@@ -3847,6 +3901,7 @@ function metaVideoChunk_(payload) {
   if (!session) throw new Error('영상 올리는 자리(세션)가 없습니다.');
   if (offset === '') throw new Error('보낼 자리(offset)가 없습니다.');
   if (!payload.chunk) throw new Error('영상 조각이 실려 오지 않았습니다.');
+  META_TOKEN_OVERRIDE = CacheService.getScriptCache().get('metaVideoToken:' + session) || '';
 
   var blob = Utilities.newBlob(Utilities.base64Decode(String(payload.chunk)),
     'application/octet-stream', String(payload.fileName || 'video.mp4'));
@@ -3868,6 +3923,7 @@ function metaVideoFinish_(payload) {
   var session = String(payload.session || '').trim();
   if (!session) throw new Error('영상 올리는 자리(세션)가 없습니다.');
   var target = metaVideoTarget_(account, session);
+  META_TOKEN_OVERRIDE = CacheService.getScriptCache().get('metaVideoToken:' + session) || '';
   var done = { upload_phase: 'finish', upload_session_id: session, title: String(payload.title || '') };
   // 페이지 영상함으로 올린 것은 **페이지 피드에 게시하지 않는다** (광고 소재로만 쓴다)
   if (target.indexOf('/advideos') < 0) done.published = 'false';
@@ -3880,6 +3936,7 @@ function metaVideoFinish_(payload) {
 function metaVideoReady_(payload) {
   var video = String(payload.video || '').replace(/[^0-9]/g, '');
   if (!video) throw new Error('영상 번호가 없습니다.');
+  META_TOKEN_OVERRIDE = CacheService.getScriptCache().get('metaVideoToken:v' + video) || '';
   var body = graph_('/' + video, { fields: 'status,thumbnails{uri,is_preferred}' });
   var status = String(((body.status || {}).video_status) || '');
   var thumb = '';
