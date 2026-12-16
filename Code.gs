@@ -3159,7 +3159,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-10';
+var META_MAKE_BUILD = '12/16-11';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -11127,6 +11127,14 @@ function budgetFillProject_(plan, rows) {
         return String(one.item || '') === parts[0] && String(one.category || '') === parts[1] && !one.sku;
       });
       if (loose.length === 1) line = loose[0];
+    }
+    if (!line) {
+      // 사람이 '비밀특가_위닝소재발굴_개인프젝' 처럼 뒤를 붙여 둔 줄 — 앞이 같고 제품이 같은 줄이 하나면 거기 넣는다
+      var head = plan.project.filter(function (one) {
+        return String(one.item || '').indexOf(parts[0] + '_') === 0 && String(one.category || '') === parts[1]
+          && String(one.sku || '') === parts[2];
+      });
+      if (head.length === 1) line = head[0];
     }
     if (!line) {
       line = { id: budgetUid_(), category: parts[1], sku: parts[2], item: parts[0], plan: 0, used: 0 };
