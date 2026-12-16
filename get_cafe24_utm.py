@@ -419,11 +419,11 @@ def main() -> int:
         return 1
     finally:
         try:
-            if tab:
+            # 붙은 크롬이면 연 카페24 탭을 **닫지 않고** 남긴다 (12/16 "적재는 됐는데 카페24 창 꺼짐").
+            # 닫으면 사람 눈엔 창이 꺼진 것으로 보이고, 그게 마지막 탭이면 크롬이 통째로 꺼진다.
+            # 다음 회차 시작 때 ensure_tab 이 카페24 탭을 정리하므로 쌓이지 않는다.
+            if tab and attached:
                 driver.switch_to.default_content()
-                driver.close()                     # 연 탭만 닫는다. 크롬은 그대로 둔다
-                if driver.window_handles:
-                    driver.switch_to.window(driver.window_handles[0])
             if not attached:
                 driver.quit()
         except Exception:
