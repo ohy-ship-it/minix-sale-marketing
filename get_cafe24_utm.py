@@ -381,6 +381,31 @@ def read_sent(path: Path) -> dict:
         return {}
 
 
+def release_attached(driver, port: int) -> None:
+    """붙은 크롬을 닫지 않고 chromedriver 만 끊은 뒤, 크롬이 살아 있는지 로그에 남긴다."""
+    import urllib.request
+
+    service = getattr(driver, "service", None)
+    try:
+        if service and service.process:
+            service.process.kill()
+            service.process.wait(timeout=5)
+    except Exception:
+        pass
+    try:
+        service.stop = lambda: None               # 끝날 때 다시 '끝내라' 를 보내지 않게
+    except Exception:
+        pass
+    time.sleep(2)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5) as response:
+            pages = [t for t in json.loads(response.read() or b"[]") if t.get("type") == "page"]
+        cafe = sum("cafe24" in (t.get("url") or "") for t in pages)
+        print(f"크롬 그대로 둠 · 탭 {len(pages)}개 (카페24 {cafe}개)")
+    except Exception:
+        print("크롬이 꺼져 있습니다 — 적재가 끝난 뒤 꺼졌습니다 (이 줄이 보이면 알려 주세요)")
+
+
 def ensure_tab(port: int) -> None:
     """셀레니움이 띄워 둔 크롬에 붙다가 끝없이 멈추는 두 경우를 미리 치운다.
       · 카페24 관리자 탭에 'Session이 종료되었거나…' 알림이 떠 있을 때 — 알림이 탭을 붙잡아
@@ -462,6 +487,11 @@ def main() -> int:
             # 다음 회차 시작 때 ensure_tab 이 카페24 탭을 정리하므로 쌓이지 않는다.
             if tab and attached:
                 driver.switch_to.default_content()
+            if attached:
+                # 붙은 크롬은 손대지 않고 놓는다 (12/16 "적재 마치면 크롬이 같이 꺼짐").
+                # 파이썬이 끝날 때 셀레니움이 chromedriver 에 '끝내라' 를 보내는데, 그게 붙은 크롬까지
+                # 닫는 경우를 막으려고 chromedriver 를 그냥 끊는다 (크롬과는 별개 프로세스).
+                release_attached(driver, args.attach)
             if not attached:
                 driver.quit()
         except Exception:
