@@ -1549,6 +1549,8 @@ function weeklyDoneNotify_(week, part, name, grid) {
 // 이번 주(월요일 시작) 줄이 이미 있으면 아직 안 쓴 사람도 함께 적는다.
 var WEEKLY_REMIND_FN = 'weeklyRemindRun';
 var WEEKLY_REMIND_URL = 'https://minix-salemarketing.web.app/#weekly';
+// [요일, 시] — 화요일 오후 3시 · 수요일 오전 11시 (12/16 정정)
+var WEEKLY_REMIND_TIMES = [[ScriptApp.WeekDay.TUESDAY, 15], [ScriptApp.WeekDay.WEDNESDAY, 11]];
 
 function weeklyRemindText_() {
   var now = new Date();
@@ -1620,17 +1622,20 @@ function weeklyRemindClear_() {
 function weeklyRemindInstall() {
   try {
     weeklyRemindClear_();
-    ScriptApp.newTrigger(WEEKLY_REMIND_FN).timeBased()
-      .onWeekDay(ScriptApp.WeekDay.TUESDAY).atHour(11).nearMinute(0).inTimezone('Asia/Seoul').create();
+    WEEKLY_REMIND_TIMES.forEach(function (one) {
+      ScriptApp.newTrigger(WEEKLY_REMIND_FN).timeBased()
+        .onWeekDay(one[0]).atHour(one[1]).nearMinute(0).inTimezone('Asia/Seoul').create();
+    });
   } catch (error) {
     return bsInspectAlert_('트리거를 걸지 못했습니다.' + BR2 + String((error && error.message) || error) + BR2
-      + 'Apps Script 왼쪽 ⏰ 트리거 → 트리거 추가 에서 손으로 걸어 주세요.' + BR1
+      + 'Apps Script 왼쪽 ⏰ 트리거 → 트리거 추가 에서 손으로 두 개 걸어 주세요.' + BR1
       + '  실행할 함수 : ' + WEEKLY_REMIND_FN + BR1
       + '  이벤트 소스 : 시간 기반' + BR1
-      + '  트리거 유형 : 주 단위 타이머 · 매주 화요일 · 오전 11시~정오');
+      + '  트리거 유형 : 주 단위 타이머 · 매주 화요일 · 오후 3시~4시' + BR1
+      + '  (하나 더) 주 단위 타이머 · 매주 수요일 · 오전 11시~정오');
   }
   return bsInspectAlert_('주간미팅 작성 안내를 켰습니다.' + BR2
-    + '매주 화요일 오전 11시쯤(한국 시간) 작성완료 알림과 같은 채널로 보냅니다.');
+    + '매주 화요일 오후 3시 · 수요일 오전 11시쯤(한국 시간) 작성완료 알림과 같은 채널로 보냅니다.');
 }
 
 function weeklyRemindRemove() {
