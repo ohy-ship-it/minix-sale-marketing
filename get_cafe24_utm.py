@@ -141,6 +141,11 @@ def open_token(driver, login_wait: int):
     """관리자 애널리틱스 메뉴를 새 탭에 열고, 그 안의 ca-web 화면으로 들어가 토큰을 받는다."""
     from selenium.webdriver.common.by import By
 
+    # 붙은 탭이 그새 닫혔으면 새 탭을 못 연다 ('no such window', 12/16) — 살아 있는 탭으로 먼저 옮긴다
+    try:
+        driver.switch_to.window(driver.window_handles[-1])
+    except Exception:
+        pass
     driver.switch_to.new_window("tab")
     try:
         driver.get(ADMIN_PAGE)
