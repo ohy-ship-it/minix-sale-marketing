@@ -3159,7 +3159,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-6';
+var META_MAKE_BUILD = '12/16-7';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -8557,7 +8557,9 @@ function bsInspectSheet_() {
    목록에서 잠깐 빠진 소재(조회 한 번 실패)는 지우지 않는다 — 다시 나타날 때 새 소재로 오인하지 않게. */
 function bsInspectRun(event) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(0)) return '앞선 확인이 아직 도는 중입니다.';
+  // 스크립트 잠금은 시트 저장(주간소재요청 · 일정 …)과 GFA 검수 넘기기가 같이 쓴다.
+  // 0초로 두면 누가 저장하는 순간과 겹치기만 해도 그 시간 확인을 통째로 건너뛰어, 30초까지 기다린다.
+  if (!lock.tryLock(30000)) return '다른 저장이 30초 넘게 잠금을 잡고 있어 이번 확인은 건너뜁니다.';
   try {
     var hook = cleanToken_(PropertiesService.getScriptProperties().getProperty('SLACK_WEBHOOK_BS_INSPECT'));
     if (!/^https:\/\/hooks\.slack\.com\//.test(hook)) {
