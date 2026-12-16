@@ -107,6 +107,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--push", action="store_true", help="구글시트(카페24UTM30일 탭)에 적재한다")
     parser.add_argument("--endpoint", default=SHEET_ENDPOINT, help="Apps Script 웹앱 주소")
     parser.add_argument("--log", default="", help="한 줄 결과를 덧붙일 파일")
+    parser.add_argument("--full", action="store_true",
+                        help="지난번과 같은 날도 전부 다시 쓴다 (보통은 바뀐 날만)")
     parser.add_argument("--attach", type=int, default=9222,
                         help="띄워 둔 크롬(gfa_login.bat)에 붙을 포트. 0 이면 새로 띄운다")
     args = parser.parse_args()
@@ -355,6 +357,30 @@ def push_rows(endpoint: str, rows: list, days: list) -> None:
         print(f"  적재 {name} · {len(chunk)}줄 · {time.time() - started:.0f}초 (누적 {sent}/{len(rows)})")
 
 
+# 지난번에 시트로 **다 보낸** 날짜별 지문. 바뀐 날만 다시 보낸다 (12/16 — 4만 줄을 매번 통째로
+# 쓰느라 시트 쪽이 3분 반 걸렸다). 적재가 끝까지 성공했을 때만 새로 적으므로, 중간에 끊기면
+# 다음 회차가 바뀐 날을 다시 보낸다.
+SENT_FILE = "cafe24-utm-sent.json"
+
+
+def day_prints(rows: list, days: list) -> dict:
+    import hashlib
+
+    by_day: dict = {day: [] for day in days}
+    for row in rows:
+        by_day.setdefault(row["date"], []).append(json.dumps(row, sort_keys=True, ensure_ascii=False))
+    return {day: hashlib.sha1("\n".join(sorted(lines)).encode("utf-8")).hexdigest()
+            for day, lines in by_day.items()}
+
+
+def read_sent(path: Path) -> dict:
+    try:
+        sent = json.loads(path.read_text(encoding="utf-8"))
+        return sent if isinstance(sent, dict) else {}
+    except Exception:
+        return {}
+
+
 def ensure_tab(port: int) -> None:
     """셀레니움이 띄워 둔 크롬에 붙다가 끝없이 멈추는 두 경우를 미리 치운다.
       · 카페24 관리자 탭에 'Session이 종료되었거나…' 알림이 떠 있을 때 — 알림이 탭을 붙잡아
@@ -408,7 +434,19 @@ def main() -> int:
         print(f"받음 {len(rows)}줄 · 구매건수 합 {orders} → {args.out}")
 
         if args.push:
-            push_rows(args.endpoint, rows, days)
+            sent_path = Path(args.out).with_name(SENT_FILE)
+            prints = day_prints(rows, days)
+            before = {} if args.full else read_sent(sent_path)
+            changed = [day for day in days if before.get(day) != prints[day]]
+            print(f"바뀐 날 {len(changed)}/{len(days)}일 — 그 날만 다시 씀"
+                  + (" (--full: 전부)" if args.full else ""))
+            if changed:
+                keep = set(changed)
+                push_rows(args.endpoint, [row for row in rows if row["date"] in keep], changed)
+            before.update(prints)
+            cutoff = str(date.today() - timedelta(days=130))
+            sent_path.write_text(json.dumps({d: h for d, h in before.items() if d >= cutoff}, indent=0),
+                                 encoding="utf-8")
             print("시트 적재 끝")
         note(args.log, f"카페24 UTM 30일 {args.since}~{args.until} · {len(rows)}줄 · 구매 {orders}"
                        + (" · 적재" if args.push else ""))
