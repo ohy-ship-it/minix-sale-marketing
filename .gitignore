@@ -35,3 +35,4 @@ docs/
 # 매체 제작 가이드 원본 (PDF · PSD). 저장소에도 호스팅에도 올리지 않는다 (firebase.json 도 뺀다).
 guides/
 cafe24-utm.json
+cafe24-keepalive.state

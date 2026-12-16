@@ -11,6 +11,8 @@
 param(
     [string[]]$At = @("08:30", "13:30", "18:30"),
     [string]$TaskName = "카페24 UTM 30일 적재",
+    [string]$KeepTaskName = "카페24 로그인 유지",
+    [int]$KeepMinutes = 20,
     [switch]$Remove
 )
 
@@ -24,6 +26,10 @@ $At = @($At | ForEach-Object { $_ -split '[,\s]+' } | Where-Object { $_ })
 if ($Remove) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     "지웠습니다: $TaskName"
+    if (Get-ScheduledTask -TaskName $KeepTaskName -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $KeepTaskName -Confirm:$false
+        "지웠습니다: $KeepTaskName"
+    }
     exit 0
 }
 
@@ -51,6 +57,26 @@ $info = Get-ScheduledTaskInfo -TaskName $TaskName
 "등록했습니다: $TaskName"
 "  매일 $($At -join ' · ') · 놓치면 다음 부팅 때 따라 실행"
 "  다음 실행 예정: $($info.NextRunTime)"
+
+# 로그인 유지 (12/16) — 적재 사이 5시간 동안 카페24 관리자 로그인이 풀려 다음 회차가 실패했다.
+# 20분마다 적재용 크롬에 관리자 화면을 잠깐 열었다 닫아 세션을 살려 둔다. pyw 라 창이 뜨지 않는다.
+$keep = Join-Path $folder "cafe24_keepalive.py"
+if (Test-Path $keep) {
+    $keepAction = New-ScheduledTaskAction -Execute "pyw.exe" -Argument "`"$keep`"" -WorkingDirectory $folder
+    $keepTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+        -RepetitionInterval (New-TimeSpan -Minutes $KeepMinutes)
+    $keepSettings = New-ScheduledTaskSettingsSet `
+        -DontStopIfGoingOnBatteries `
+        -AllowStartIfOnBatteries `
+        -ExecutionTimeLimit (New-TimeSpan -Minutes 5) `
+        -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $KeepTaskName -Action $keepAction -Trigger $keepTrigger `
+        -Settings $keepSettings -Principal $principal -Force | Out-Null
+    ""
+    "등록했습니다: $KeepTaskName"
+    "  ${KeepMinutes}분마다 카페24 관리자 화면을 잠깐 열어 로그인을 유지합니다"
+    "  결과(바뀔 때만): cafe24-keepalive.log"
+}
 ""
 "지금 한 번 돌려 보려면:  Start-ScheduledTask -TaskName '$TaskName'"
 "등록을 지우려면:         이 스크립트를 -Remove 로 실행"
