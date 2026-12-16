@@ -19854,6 +19854,12 @@ if (budgetPlanView) {
       ? ` · 애드부스트 성과 시트 최종 적재 <b>${escape(gfa)}</b>` : ''}`;
   };
 
+  // 비밀특가 줄을 메타에서 마지막으로 받은 때
+  const projectStamp = () => {
+    const got = plan.projectAt && clockText(plan.projectAt.at);
+    return got ? ` · 비밀특가는 메타에서 받음 <b>${escape(got)}</b>` : '';
+  };
+
   const costCard = (kind) => {
     const info = costKind(kind);
     const rows = costRows(kind);
@@ -19861,7 +19867,7 @@ if (budgetPlanView) {
     const spare = sum.plan - sum.used;
     const wide = editing ? 10 : 8;   // 고칠 때는 손잡이 · 지우기 두 칸이 더 붙는다
     return `<div class="tool-list-head bg-title"><h3>${escape(info.name)}
-      <small>${escape(info.note)}${kind === 'fixed' ? fixedStamp() : ''}</small></h3></div>
+      <small>${escape(info.note)}${kind === 'fixed' ? fixedStamp() : ''}${kind === 'project' ? projectStamp() : ''}</small></h3></div>
     <div class="tool-card">
       <div class="bg-stats">
         ${statBox('사용예정', eok(sum.plan), sum.plan ? won(sum.plan) : (editing ? '적어 주세요' : '아직 없습니다'))}
@@ -19898,6 +19904,45 @@ if (budgetPlanView) {
      스크래퍼가 쌓아 둔 네이버성과 시트에서 온다 (서버가 한 번에 묶어 준다).
      브랜드검색은 정액(CPT) 이라 광고비가 늘 0 으로 와서 넣지 않는다 — 계약서 보고 손으로 적는다.
      한 번 물으면 몇 초면 끝난다 (매체를 전부 훑던 옛 길과 다르다). */
+  /* 프로젝트비용 줄에 메타 광고비를 채운다 (Code.gs budgetFillProject_ 와 같은 규칙 — 고칠 때 함께 고친다).
+     항목 · 카테고리 · 상세 SKU 가 같은 줄 → 없으면 같은 항목 · 카테고리의 공통(상세 SKU 빈) 줄이
+     하나뿐일 때 그 줄 → 그것도 없으면 새 줄. 한 줄에 여러 SKU 가 모이면 더한다. */
+  const projectFill = (list) => {
+    if (!Array.isArray(plan.project)) plan.project = [];
+    const out = { filled: 0, made: 0, missed: [] };
+    const found = {};
+    list.forEach((row) => {
+      if (!row.matched) {
+        if (out.missed.indexOf(row.campaign) < 0) out.missed.push(row.campaign);
+        return;
+      }
+      const key = `${row.item}|${row.category}|${row.sku}`;
+      found[key] = (found[key] || 0) + Math.round(row.spend);
+    });
+    const sums = {};
+    const lines = {};
+    Object.keys(found).forEach((key) => {
+      const [item, category, sku] = key.split('|');
+      let line = plan.project.find((one) => String(one.item || '') === item
+        && String(one.category || '') === category && String(one.sku || '') === sku);
+      if (!line) {
+        const loose = plan.project.filter((one) => String(one.item || '') === item
+          && String(one.category || '') === category && !one.sku);
+        if (loose.length === 1) line = loose[0];
+      }
+      if (!line) {
+        line = { id: uid(), category: category, sku: sku, item: item, plan: 0, used: 0 };
+        plan.project.push(line);
+        out.made += 1;
+      }
+      sums[line.id] = (sums[line.id] || 0) + found[key];
+      lines[line.id] = line;
+    });
+    Object.keys(lines).forEach((id) => { lines[id].used = sums[id]; out.filled += 1; });
+    plan.projectAt = { at: new Date().toISOString() };
+    return out;
+  };
+
   const fixedPull = (push) => {
     const last = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
     fixedPulling = true;
@@ -19964,6 +20009,21 @@ if (budgetPlanView) {
         if (body.gfaNote) {
           fixedNote += ` 애드부스트는 못 받았습니다 — ${escape(body.gfaNote)}`;
         }
+        // 프로젝트비용 — 메타 미닉스 계정의 '비밀특가' 광고세트 광고비 (서버 budgetFillProject_ 와 같은 규칙)
+        if (Array.isArray(body.project)) {
+          const got = projectFill(body.project);
+          if (got.filled) {
+            fixedNote += ` 프로젝트비용(비밀특가) ${num(got.filled)}칸을 메타에서 채웠습니다${got.made
+              ? ` (줄 ${num(got.made)}개는 새로 만들었습니다)` : ''}.`;
+          }
+          if (got.missed.length) {
+            fixedNote += ` 상세 SKU 를 못 가린 비밀특가 캠페인은 빼 두었습니다 —
+              ${escape(got.missed.slice(0, 3).join(', '))}${got.missed.length > 3 ? ' 외' : ''}.`;
+          }
+        }
+        (body.projectNotes || []).forEach((one) => {
+          fixedNote += ` 프로젝트비용(메타)을 못 읽었습니다 — ${escape(one)}`;
+        });
         if (missed.length) {
           fixedNote += ` 제품을 못 가린 캠페인 ${num(missed.length)}개는 빼 두었습니다 —
             ${escape(missed.slice(0, 3).join(', '))}${missed.length > 3 ? ' 외' : ''}.`;

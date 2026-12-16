@@ -3159,7 +3159,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-9';
+var META_MAKE_BUILD = '12/16-10';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -8313,6 +8313,66 @@ function budgetChannelSpend_(since, until) {
   return { rows: out, notes: notes };
 }
 
+/* 프로젝트비용 — 항목 이름이 item 인 줄의 실사용비를 메타에서 받는다 (12/16).
+   그 계정에서 광고세트 이름에 word 가 든 것만 더하고, 캠페인 이름에 든 상세 SKU 로 줄을 가른다.
+   캠페인은 'facebook_미닉스 더 플렌더(mini)_purchase' · 'facebook_미닉스 더 시프트_더 시프트_purchase' 꼴이다.
+   새 항목을 붙일 때는 이 표에 한 줄만 더하면 된다. */
+var BUDGET_PROJECT_ADS = [
+  { item: '비밀특가', account: 'act_370223898721955', word: '비밀특가' }
+];
+
+// 캠페인 이름 → { category, sku }. 가장 긴 상세 SKU 이름이 든 것을 고른다 (더 플렌더 < 더 플렌더mini).
+// 상세 SKU 가 없고 카테고리 이름만 들어 있으면 그 카테고리의 공통(sku '') 으로 둔다.
+function budgetCampaignSpot_(name) {
+  var key = budgetNameKey_(name);
+  var best = null;
+  var size = 0;
+  BUDGET_SKU_TREE.forEach(function (pair) {
+    pair[1].forEach(function (sku) {
+      var one = budgetNameKey_(sku);
+      if (one && key.indexOf(one) >= 0 && one.length > size) {
+        best = { category: pair[0], sku: sku };
+        size = one.length;
+      }
+    });
+  });
+  if (best) return best;
+  BUDGET_SKU_TREE.forEach(function (pair) {
+    var one = budgetNameKey_(pair[0]);
+    if (!best && one && key.indexOf(one) >= 0) best = { category: pair[0], sku: '' };
+  });
+  return best;
+}
+
+function budgetProjectSpend_(since, until) {
+  var rows = [];
+  var notes = [];
+  BUDGET_PROJECT_ADS.forEach(function (rule) {
+    var keep = META_TOKEN_ACCOUNT;
+    META_TOKEN_ACCOUNT = rule.account.replace(/^act_/, '');
+    try {
+      graphAll_('/' + rule.account + '/insights', {
+        level: 'adset', fields: 'campaign_name,adset_name,spend', limit: 500,
+        time_range: JSON.stringify({ since: since, until: until }),
+        filtering: JSON.stringify([{ field: 'adset.name', operator: 'CONTAIN', value: rule.word }])
+      }, 10).forEach(function (row) {
+        var name = String(row.adset_name || '');
+        if (name.indexOf(rule.word) < 0) return;     // 메타가 거르기를 못 알아들었을 때를 대비해 한 번 더
+        var spend = Math.round(Number(row.spend) || 0);
+        if (!spend) return;
+        var spot = budgetCampaignSpot_(row.campaign_name);
+        rows.push({ item: rule.item, campaign: String(row.campaign_name || ''), adset: name, spend: spend,
+          category: spot ? spot.category : '', sku: spot ? spot.sku : '', matched: !!spot });
+      });
+    } catch (error) {
+      notes.push(rule.item + ' — ' + String((error && error.message) || error));
+    } finally {
+      META_TOKEN_ACCOUNT = keep;
+    }
+  });
+  return { rows: rows, notes: notes };
+}
+
 function budgetFixedSpend_(payload) {
   var since = String((payload && payload.since) || '').slice(0, 10);
   var until = String((payload && payload.until) || '').slice(0, 10);
@@ -8367,11 +8427,14 @@ function budgetFixedSpend_(payload) {
 
   // 판매채널로 잡히는 프로모션 줄 (메타 · 구글 광고그룹 이름으로 찾는다)
   var channel = budgetChannelSpend_(since, until);
+  // 프로젝트비용 (비밀특가 …) — 메타 광고세트 이름으로 찾는다
+  var project = budgetProjectSpend_(since, until);
   // 광고비는 모두 **부가세를 뺀 공급가**다 (검색광고는 salesAmt 가 원래 별도,
   // GFA 는 naverReport_ 가 ÷1.1 해서 준다). 매체별 성과와 같은 기준이다.
   return { ok: true, since: since, until: until, vat: 'exclusive',
     campaigns: ids.length, rows: rows, gfaNote: gfaNote, gfaLoadedAt: gfaLoadedAt,
     channels: channel.rows, channelNotes: channel.notes,
+    project: project.rows, projectNotes: project.notes,
     fetchedAt: new Date().toISOString() };
 }
 
@@ -11027,7 +11090,58 @@ function budgetFillSpend_(plan, body) {
     note.channels.push(want);
   });
 
+  var project = budgetFillProject_(plan, body.project || []);
+  note.project = project.filled;
+  note.projectMade = project.made;
+  note.projectMissed = project.missed;
   return note;
+}
+
+/* 프로젝트비용 줄에 메타 광고비를 채운다 (화면의 projectFill 과 같은 규칙 — 고칠 때 함께 고친다).
+   줄은 항목 · 카테고리 · 상세 SKU 가 같은 것. 없으면 같은 항목 · 카테고리의 **공통**(상세 SKU 빈) 줄이
+   하나뿐일 때 그 줄에 얹고, 그것도 없으면 줄을 새로 만든다.
+   한 줄에 여러 SKU 가 모이면 더한다 (공통 줄에 mini · MAX 가 같이 얹히는 경우). */
+function budgetFillProject_(plan, rows) {
+  var out = { filled: 0, made: 0, missed: [] };
+  if (!plan.project) plan.project = [];
+  var found = {};
+  rows.forEach(function (row) {
+    if (!row.matched) {
+      if (out.missed.indexOf(row.campaign) < 0) out.missed.push(row.campaign);
+      return;
+    }
+    var key = row.item + '|' + row.category + '|' + row.sku;
+    found[key] = (found[key] || 0) + Math.round(row.spend);
+  });
+  var sums = {};
+  var lines = {};
+  Object.keys(found).forEach(function (key) {
+    var parts = key.split('|');
+    var line = null;
+    plan.project.forEach(function (one) {
+      if (!line && String(one.item || '') === parts[0] && String(one.category || '') === parts[1]
+        && String(one.sku || '') === parts[2]) line = one;
+    });
+    if (!line) {
+      var loose = plan.project.filter(function (one) {
+        return String(one.item || '') === parts[0] && String(one.category || '') === parts[1] && !one.sku;
+      });
+      if (loose.length === 1) line = loose[0];
+    }
+    if (!line) {
+      line = { id: budgetUid_(), category: parts[1], sku: parts[2], item: parts[0], plan: 0, used: 0 };
+      plan.project.push(line);
+      out.made += 1;
+    }
+    sums[line.id] = (sums[line.id] || 0) + found[key];
+    lines[line.id] = line;
+  });
+  Object.keys(lines).forEach(function (id) {
+    lines[id].used = sums[id];
+    out.filled += 1;
+  });
+  plan.projectAt = { at: new Date().toISOString() };
+  return out;
 }
 
 // 그 달의 말일 (2월 · 31일 달을 손으로 세지 않는다)
@@ -11097,6 +11211,8 @@ function budgetDaily_(want) {
       filled: note.filled, made: note.made, channels: note.channels,
       many: note.many, none: note.none, missed: note.missed.length,
       gfaNote: body.gfaNote || '', channelNotes: body.channelNotes || [],
+      project: note.project, projectMade: note.projectMade,
+      projectMissed: note.projectMissed, projectNotes: body.projectNotes || [],
       tabs: table.tabs, rows: table.rows, made2: table.made, url: table.url };
   } finally {
     lock.releaseLock();
@@ -11114,6 +11230,12 @@ function budgetDailyGaps_(found) {
     gaps.push('판매채널 매체를 못 읽음 — ' + String(one));
   });
   if (found && found.gfaNote) gaps.push('애드부스트(GFA)를 못 받음 — ' + String(found.gfaNote));
+  (found && found.projectNotes || []).forEach(function (one) {
+    gaps.push('프로젝트비용(메타)을 못 읽음 — ' + String(one));
+  });
+  if (found && found.projectMissed && found.projectMissed.length) {
+    gaps.push('프로젝트비용 — 상세 SKU 를 못 찾은 캠페인: ' + found.projectMissed.slice(0, 3).join(', '));
+  }
   return gaps;
 }
 
