@@ -46,8 +46,9 @@ API = "https://ca-internal.cafe24data.com/ca2/adsources/customdetails"
 PAGE_SIZE = 1000
 MAX_PAGES = 200
 
-# 한 번에 시트로 보낼 줄 수. 날짜별로 끊어 보낸다(그 날짜를 지우고 새로 쓰므로).
-PUSH_CHUNK = 1000
+# 한 번에 시트로 보낼 줄 수. 날짜를 통째로 묶어 보낸다(그 날짜들을 지우고 새로 쓰므로).
+# 하루치씩 30번 보내면 보낼 때마다 시트 전체(5만 줄)를 다시 훑어 오래 걸렸다 — 대여섯 날씩 묶는다.
+PUSH_CHUNK = 5000
 PUSH_TRIES = 3
 
 FETCH_SCRIPT = """
@@ -241,41 +242,63 @@ def push_once(endpoint: str, chunk: list, clear: list) -> dict:
 
 
 def push_rows(endpoint: str, rows: list, days: list) -> None:
-    """날짜마다 첫 조각에 clear 를 실어 그 날짜의 옛 줄을 지우고 새로 쓴다.
+    """날짜 여럿을 PUSH_CHUNK 줄 안쪽으로 묶어, 그 날짜들의 옛 줄을 지우고 새로 쓴다.
+    하루치가 PUSH_CHUNK 를 넘으면 그날만 따로 여러 조각으로 (첫 조각에만 clear).
     중간에 끊겨도 다시 돌리면 같은 날짜를 또 지우고 쓰므로 겹치지 않는다."""
     if not push_key():
         print("  적재 열쇠가 없습니다 — 환경변수 MINIX_PUSH_KEY 나 minix_push_key.txt 를 두세요")
     by_day: dict = {day: [] for day in days}
     for row in rows:
         by_day.setdefault(row["date"], []).append(row)
-    sent = 0
+
+    batches: list = []                          # (지울 날짜들, 보낼 줄, 보여 줄 이름)
+    group_days: list = []
+    group_rows: list = []
+
+    def close_group():
+        nonlocal group_days, group_rows
+        if group_days:
+            batches.append((group_days, group_rows, f"{group_days[0]}~{group_days[-1]}"))
+        group_days, group_rows = [], []
+
     for day in sorted(by_day):
         lines = by_day[day]
-        pieces = [lines[at:at + PUSH_CHUNK] for at in range(0, len(lines), PUSH_CHUNK)] or [[]]
-        for index, chunk in enumerate(pieces):
-            clear = [day] if index == 0 else []
-            trouble = None
+        if len(lines) > PUSH_CHUNK:             # 하루치가 너무 크면 그날만 따로
+            close_group()
+            for at in range(0, len(lines), PUSH_CHUNK):
+                batches.append(([day] if at == 0 else [], lines[at:at + PUSH_CHUNK], day))
+            continue
+        if group_days and len(group_rows) + len(lines) > PUSH_CHUNK:
+            close_group()
+        group_days.append(day)
+        group_rows.extend(lines)
+    close_group()
+
+    sent = 0
+    for clear, chunk, name in batches:
+        started = time.time()
+        trouble = None
+        answer = None
+        for turn in range(PUSH_TRIES):
+            try:
+                answer = push_once(endpoint, chunk, clear)
+                if answer.get("ok"):
+                    break
+                raise RuntimeError(f"적재 실패: {answer}")
+            except RuntimeError as error:
+                if "적재 실패" in str(error):
+                    raise
+                trouble = error
+            except Exception as error:
+                trouble = error
             answer = None
-            for turn in range(PUSH_TRIES):
-                try:
-                    answer = push_once(endpoint, chunk, clear)
-                    if answer.get("ok"):
-                        break
-                    raise RuntimeError(f"적재 실패: {answer}")
-                except RuntimeError as error:
-                    if "적재 실패" in str(error):
-                        raise
-                    trouble = error
-                except Exception as error:
-                    trouble = error
-                answer = None
-                if turn + 1 < PUSH_TRIES:
-                    print(f"    다시 보냅니다 ({turn + 2}/{PUSH_TRIES}) · {trouble}")
-                    time.sleep(3 * (turn + 1))
-            if not answer or not answer.get("ok"):
-                raise RuntimeError(f"적재 실패: {trouble}")
-            sent += len(chunk)
-        print(f"  적재 {day} · {len(lines)}줄 (누적 {sent}/{len(rows)})")
+            if turn + 1 < PUSH_TRIES:
+                print(f"    다시 보냅니다 ({turn + 2}/{PUSH_TRIES}) · {trouble}")
+                time.sleep(3 * (turn + 1))
+        if not answer or not answer.get("ok"):
+            raise RuntimeError(f"적재 실패: {trouble}")
+        sent += len(chunk)
+        print(f"  적재 {name} · {len(chunk)}줄 · {time.time() - started:.0f}초 (누적 {sent}/{len(rows)})")
 
 
 def ensure_tab(port: int) -> None:

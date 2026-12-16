@@ -3159,7 +3159,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-7';
+var META_MAKE_BUILD = '12/16-8';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -12793,11 +12793,16 @@ function cafe24CaAppend_(payload) {
           Number(row.amount || 0), Number(row.deliveryFee || 0), Number(row.orders || 0), Number(row.inflow || 0),
           Number(row.purchaseRate || 0), stamp];
       });
-      sheet.getRange(sheet.getLastRow() + 1, 1, grid.length, CAFE24_CA_HEADERS.length).setValues(grid);
-    }
-    // 날짜 차례로 둔다 — 카페24 결과가 기간에 걸친 줄만 읽을 수 있게 (cafe24Span_)
-    if (sheet.getLastRow() > 2) {
-      sheet.getRange(2, 1, sheet.getLastRow() - 1, CAFE24_CA_HEADERS.length).sort(1);
+      grid.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+      // 날짜 차례로 둔다 — 카페24 결과가 기간에 걸친 줄만 읽을 수 있게 (cafe24Span_)
+      // 보통은 최근 날짜를 지우고 뒤에 붙이므로 이미 차례가 맞다. 시트 전체(5만 줄) 정렬은
+      // 붙일 줄이 맨 끝 날짜보다 앞설 때만 한다 (매번 하던 것이 적재를 느리게 했다).
+      var tail = sheet.getLastRow();
+      var unsorted = tail > 1 && naverDay_(sheet.getRange(tail, 1).getValue()) > grid[0][0];
+      sheet.getRange(tail + 1, 1, grid.length, CAFE24_CA_HEADERS.length).setValues(grid);
+      if (unsorted) {
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, CAFE24_CA_HEADERS.length).sort(1);
+      }
     }
     PropertiesService.getScriptProperties().setProperty('CAFE24_CA_LAST_RUN', new Date().toISOString());
     return { ok: true, added: rows.length, removed: removed };
