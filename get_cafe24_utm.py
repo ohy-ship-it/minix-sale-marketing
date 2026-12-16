@@ -195,36 +195,85 @@ def api(driver, params: dict) -> dict:
     raise RuntimeError(f"애널리틱스 응답 오류 {status}: {str(got.get('body'))[:200]}")
 
 
+FETCH_MANY_SCRIPT = """
+const urls = arguments[0];
+const done = arguments[arguments.length - 1];
+let token = '';
+try { token = JSON.parse(localStorage.getItem('auth')).state.caToken || ''; } catch (e) {}
+if (!token) { done(urls.map(() => ({ status: -1, body: 'no token' }))); return; }
+Promise.all(urls.map(u => fetch(u, { headers: { Authorization: 'Bearer ' + token, accept: 'application/json' } })
+  .then(r => r.text().then(t => ({ status: r.status, body: t })))
+  .catch(e => ({ status: 0, body: String(e) }))))
+  .then(done);
+"""
+
+
+def api_many(driver, many: list) -> list:
+    """여러 쪽을 한꺼번에. 실패한 쪽만 api() 로 하나씩 다시 받는다."""
+    urls = [API + "?" + urlencode(one) for one in many]
+    got = driver.execute_async_script(FETCH_MANY_SCRIPT, urls)
+    out = []
+    for one, answer in zip(many, got):
+        if answer.get("status") == 200:
+            out.append(json.loads(answer.get("body") or "{}"))
+        else:
+            out.append(api(driver, one))
+    return out
+
+
+FETCH_PAGES_AT_ONCE = 5   # 첫 쪽으로 전체 줄 수를 안 뒤, 나머지 쪽은 이만큼씩 한꺼번에 받는다 (12/16)
+
+
+def to_row(one: dict) -> dict:
+    return {
+        "date": str(one.get("date") or "")[:10],
+        "channel": one.get("channel") or "",
+        "channelName": one.get("channel_name") or "",
+        "medium": one.get("medium") or "",
+        "campaign": one.get("campaign") or "",
+        "content": one.get("content") or "",
+        "term": one.get("term") or "",
+        "amount": float(one.get("order_amount") or 0),
+        "deliveryFee": float(one.get("order_delivery_fee") or 0),
+        "orders": int(one.get("order_count") or 0),
+        "inflow": int(one.get("inflow_count") or 0),
+        "purchaseRate": float(one.get("purchase_rate") or 0),
+    }
+
+
 def fetch_rows(driver, since: str, until: str, timeframe: str) -> list:
-    rows = []
-    total = None
-    for page in range(MAX_PAGES):
-        body = api(driver, {
+    """쪽마다 차례로 물으면 40쪽 넘게 줄을 서서 오래 걸렸다. 첫 쪽만 먼저 받아 전체 줄 수를 알고,
+    나머지 쪽은 브라우저 안에서 FETCH_PAGES_AT_ONCE 개씩 동시에 받는다. 받은 줄 수가 전체와
+    안 맞으면 예전처럼 한 쪽씩 다시 받는다."""
+    started = time.time()
+
+    def params(page: int) -> dict:
+        return {
             "start_date": since, "end_date": until, "limit": PAGE_SIZE, "offset": page * PAGE_SIZE,
             "device_type": "total", "sort": "order_amount", "order": "desc",
             "conversion_timeframe": timeframe, "format_type": "day", "include_referer": "F",
             "tier": "premium", "is_internal": "true",
-        })
-        chunk = body.get("customdetails") or []
-        total = body.get("total", total)
-        for one in chunk:
-            rows.append({
-                "date": str(one.get("date") or "")[:10],
-                "channel": one.get("channel") or "",
-                "channelName": one.get("channel_name") or "",
-                "medium": one.get("medium") or "",
-                "campaign": one.get("campaign") or "",
-                "content": one.get("content") or "",
-                "term": one.get("term") or "",
-                "amount": float(one.get("order_amount") or 0),
-                "deliveryFee": float(one.get("order_delivery_fee") or 0),
-                "orders": int(one.get("order_count") or 0),
-                "inflow": int(one.get("inflow_count") or 0),
-                "purchaseRate": float(one.get("purchase_rate") or 0),
-            })
-        print(f"  {since} ~ {until} · {len(rows)}/{total} 줄")
-        if len(chunk) < PAGE_SIZE or (total is not None and len(rows) >= total):
-            break
+        }
+
+    first = api(driver, params(0))
+    rows = [to_row(one) for one in (first.get("customdetails") or [])]
+    total = first.get("total")
+    if isinstance(total, int) and len(rows) >= PAGE_SIZE and total > len(rows):
+        pages = list(range(1, min(-(-total // PAGE_SIZE), MAX_PAGES)))
+        for at in range(0, len(pages), FETCH_PAGES_AT_ONCE):
+            group = pages[at:at + FETCH_PAGES_AT_ONCE]
+            for body in api_many(driver, [params(page) for page in group]):
+                rows.extend(to_row(one) for one in (body.get("customdetails") or []))
+            print(f"  {since} ~ {until} · {len(rows)}/{total} 줄 · {time.time() - started:.0f}초")
+        if len(rows) != total:
+            print(f"  {since} ~ {until} · 한꺼번에 받은 줄 수가 안 맞아 ({len(rows)}/{total}) 한 쪽씩 다시 받습니다")
+            rows = []
+            for page in range(MAX_PAGES):
+                chunk = api(driver, params(page)).get("customdetails") or []
+                rows.extend(to_row(one) for one in chunk)
+                if len(chunk) < PAGE_SIZE:
+                    break
+    print(f"  {since} ~ {until} · 받음 {len(rows)}/{total} 줄 · {time.time() - started:.0f}초")
     return rows
 
 
