@@ -101,7 +101,13 @@ def main() -> int:
                 break
     finally:
         try:
-            call(f"/close/{tab_id}")                 # 자기가 연 탭만 닫는다
+            # 자기가 연 탭만 닫는다. 그게 마지막 탭이면 크롬이 통째로 꺼지고 로그인도 사라지므로
+            # 빈 탭을 먼저 하나 연다 (REQUESTS 36-68a — 적어 놓고 빠져 있던 것, 12/16 채움)
+            others = [t for t in (call("/list") or [])
+                      if t.get("type") == "page" and t.get("id") != tab_id]
+            if not others:
+                call("/new?about:blank", method="PUT")
+            call(f"/close/{tab_id}")
         except Exception:
             pass
 
