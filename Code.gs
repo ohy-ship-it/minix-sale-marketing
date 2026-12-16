@@ -306,6 +306,10 @@ function onOpen() {
       .addItem('지금 한 번 보내기', 'metaDailySend')
       .addItem('매일 아침 켜기', 'metaDailyInstall')
       .addItem('끄기', 'metaDailyRemove'))
+    .addSubMenu(SpreadsheetApp.getUi().createMenu('주간미팅 작성 안내 슬랙')
+      .addItem('지금 한 번 보내기', 'weeklyRemindSend')
+      .addItem('매주 화요일 11시 켜기', 'weeklyRemindInstall')
+      .addItem('끄기', 'weeklyRemindRemove'))
     .addToUi();
 }
 
@@ -1538,6 +1542,105 @@ function weeklyDoneNotify_(week, part, name, grid) {
   } catch (error) {
     return '슬랙 알림 실패 — ' + error.message;
   }
+}
+
+// ── 주간미팅 작성 안내 (슬랙 · 매주 화요일 오전 11시) ─────────────────
+// 작성완료 알림과 같은 웹훅(SLACK_WEBHOOK_WEEKLY)으로 보낸다 — 같은 채널에 뜬다.
+// 이번 주(월요일 시작) 줄이 이미 있으면 아직 안 쓴 사람도 함께 적는다.
+var WEEKLY_REMIND_FN = 'weeklyRemindRun';
+var WEEKLY_REMIND_URL = 'https://minix-salemarketing.web.app/#weekly';
+
+function weeklyRemindText_() {
+  var now = new Date();
+  var dow = Number(Utilities.formatDate(now, 'Asia/Seoul', 'u'));   // 1 = 월요일
+  var start = new Date(now.getTime() - (dow - 1) * 86400000);
+  var week = Utilities.formatDate(start, 'Asia/Seoul', 'yyyy-MM-dd');
+  var end = new Date(start.getTime() + 6 * 86400000);
+  var fmt = function (d) { return Utilities.formatDate(d, 'Asia/Seoul', 'M/d'); };
+
+  var left = [];
+  try {
+    var sheet = weeklySheet_();
+    var grid = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, WEEKLY_HEADERS.length).getValues() : [];
+    var hidden = {};
+    grid.forEach(function (row) {
+      if (String(row[0]).trim() === '__roster' && String(row[1]).trim() === 'hidden') {
+        String(row[3] || '').split(',').forEach(function (key) { if (key.trim()) hidden[key.trim()] = true; });
+      }
+    });
+    grid.forEach(function (row) {
+      var key = String(row[1] || '').trim();
+      if (weeklyDay_(row[0]) !== week || !key || hidden[key]) return;
+      if (String(row[4]) !== 'done') left.push(String(row[2] || key));
+    });
+  } catch (ignore) { /* 못 읽어도 안내는 보낸다 */ }
+
+  return ':memo: *주간미팅 작성 안내*\n이번 주(' + fmt(start) + '~' + fmt(end) + ') 주간미팅을 작성해 주세요.'
+    + (left.length ? '\n아직 안 쓴 사람: ' + left.join(', ') : '')
+    + '\n<' + WEEKLY_REMIND_URL + '|주간미팅 작성 열기>';
+}
+
+function weeklyRemindPost_() {
+  var hook = cleanToken_(PropertiesService.getScriptProperties().getProperty('SLACK_WEBHOOK_WEEKLY'));
+  if (!/^https:\/\/hooks\.slack\.com\//.test(hook)) throw new Error('SLACK_WEBHOOK_WEEKLY 스크립트 속성이 없습니다.');
+  var response = UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json',
+    payload: JSON.stringify({ text: weeklyRemindText_() }), muteHttpExceptions: true });
+  if (response.getResponseCode() >= 400) {
+    throw new Error('슬랙 웹훅 (HTTP ' + response.getResponseCode() + '): ' + response.getContentText());
+  }
+  return '주간미팅 작성 안내를 슬랙으로 보냈습니다.';
+}
+
+// 트리거가 부른다. 오류를 던지면 구글이 트리거를 꺼 버리므로 로그로만 남긴다.
+function weeklyRemindRun(event) {
+  try {
+    var message = weeklyRemindPost_();
+    Logger.log(message + (event ? ' (트리거)' : ''));
+    return message;
+  } catch (error) {
+    Logger.log('주간미팅 안내 실패: ' + String((error && error.message) || error));
+    return String((error && error.message) || error);
+  }
+}
+
+function weeklyRemindSend() {
+  try { return bsInspectAlert_(weeklyRemindPost_()); }
+  catch (error) { return bsInspectAlert_(String((error && error.message) || error)); }
+}
+
+function weeklyRemindClear_() {
+  var gone = 0;
+  ScriptApp.getProjectTriggers().forEach(function (trigger) {
+    if (trigger.getHandlerFunction() === WEEKLY_REMIND_FN) { ScriptApp.deleteTrigger(trigger); gone += 1; }
+  });
+  return gone;
+}
+
+function weeklyRemindInstall() {
+  try {
+    weeklyRemindClear_();
+    ScriptApp.newTrigger(WEEKLY_REMIND_FN).timeBased()
+      .onWeekDay(ScriptApp.WeekDay.TUESDAY).atHour(11).nearMinute(0).inTimezone('Asia/Seoul').create();
+  } catch (error) {
+    return bsInspectAlert_('트리거를 걸지 못했습니다.' + BR2 + String((error && error.message) || error) + BR2
+      + 'Apps Script 왼쪽 ⏰ 트리거 → 트리거 추가 에서 손으로 걸어 주세요.' + BR1
+      + '  실행할 함수 : ' + WEEKLY_REMIND_FN + BR1
+      + '  이벤트 소스 : 시간 기반' + BR1
+      + '  트리거 유형 : 주 단위 타이머 · 매주 화요일 · 오전 11시~정오');
+  }
+  return bsInspectAlert_('주간미팅 작성 안내를 켰습니다.' + BR2
+    + '매주 화요일 오전 11시쯤(한국 시간) 작성완료 알림과 같은 채널로 보냅니다.');
+}
+
+function weeklyRemindRemove() {
+  var gone;
+  try { gone = weeklyRemindClear_(); }
+  catch (error) {
+    return bsInspectAlert_('트리거를 지우지 못했습니다. Apps Script 의 ⏰ 트리거 화면에서 '
+      + WEEKLY_REMIND_FN + ' 을 직접 지워 주세요.');
+  }
+  return bsInspectAlert_(gone ? '주간미팅 작성 안내를 껐습니다.' : '켜져 있는 주간미팅 안내가 없습니다.');
 }
 
 // 한 주를 통째로 지운다 (그 주의 모든 파트 줄).
@@ -3020,7 +3123,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/15-7';
+var META_MAKE_BUILD = '12/16-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
