@@ -404,6 +404,44 @@ def release_attached(driver, port: int) -> None:
         print(f"크롬 그대로 둠 · 탭 {len(pages)}개 (카페24 {cafe}개)")
     except Exception:
         print("크롬이 꺼져 있습니다 — 적재가 끝난 뒤 꺼졌습니다 (이 줄이 보이면 알려 주세요)")
+        return
+    watch_chrome(port)
+
+
+# 적재가 끝난 뒤 크롬이 **언제** 꺼지는지 남기는 감시 (12/16). 이 PC 에서는 적재 뒤에도 크롬이
+# 살아 있었는데 적재 노트북에서는 꺼진다 — 파이썬이 끝난 뒤 · 검은 창이 닫힐 때 · 다른 무엇.
+# 적재와 따로 떨어진 프로세스가 3분 동안 1초마다 9222 를 묻고, 꺼지면 그 시각을 로그에 적는다.
+WATCH_SCRIPT = r"""
+import sys, time, urllib.request, datetime
+port, log = sys.argv[1], sys.argv[2]
+def stamp(): return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+end = time.time() + 180
+while time.time() < end:
+    try:
+        urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=3).read()
+    except Exception:
+        open(log, 'a', encoding='utf-8').write(f'[{stamp()}] 감시: 크롬(9222)이 꺼졌습니다 (적재가 끝난 뒤)\n')
+        sys.exit()
+    time.sleep(1)
+open(log, 'a', encoding='utf-8').write(f'[{stamp()}] 감시: 적재 뒤 3분 동안 크롬(9222) 살아 있음\n')
+"""
+
+
+def watch_chrome(port: int) -> None:
+    import subprocess
+
+    log = str(Path("cafe24-utm-load-detail.log").resolve())
+    exe = Path(sys.executable)
+    quiet = exe.with_name("pythonw.exe")
+    flags = 0x00000008 | 0x00000200                # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    for extra in (0x01000000, 0):                  # CREATE_BREAKAWAY_FROM_JOB — 창이 닫혀도 같이 안 죽게
+        try:
+            subprocess.Popen([str(quiet if quiet.exists() else exe), "-c", WATCH_SCRIPT, str(port), log],
+                             creationflags=flags | extra, close_fds=True)
+            print("크롬 감시 시작 (3분)")
+            return
+        except Exception:
+            continue
 
 
 def ensure_tab(port: int) -> None:
