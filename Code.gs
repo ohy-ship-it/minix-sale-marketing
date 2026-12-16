@@ -3159,7 +3159,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-8';
+var META_MAKE_BUILD = '12/16-9';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -10136,13 +10136,16 @@ function budgetTableRows_(month, plan, stamp) {
     catOf[String(one.name || '')] = String(one.category || '');
   });
 
-  ((plan && plan.fixed) || []).forEach(function (one) {
-    var want = Number(one.plan) || 0;
-    var used = Number(one.used) || 0;
-    out.push([year, mon, '고정비', String(one.category || ''),
-      String(one.sku || '') || '공통', String(one.item || ''),
-      '', '', '', '', '', '', '',
-      want, used, want - used, '', stamp]);
+  // 고정비 · 프로젝트비용(12/16) 은 같은 모양이다 — 구분 칸 이름만 다르다
+  [['fixed', '고정비'], ['project', '프로젝트비용']].forEach(function (kind) {
+    ((plan && plan[kind[0]]) || []).forEach(function (one) {
+      var want = Number(one.plan) || 0;
+      var used = Number(one.used) || 0;
+      out.push([year, mon, kind[1], String(one.category || ''),
+        String(one.sku || '') || '공통', String(one.item || ''),
+        '', '', '', '', '', '', '',
+        want, used, want - used, '', stamp]);
+    });
   });
 
   ((plan && plan.rows) || []).forEach(function (one) {
@@ -10793,7 +10796,8 @@ function budgetTrashLines_(month, who, before, after, now) {
   var catOf = {};
   (before.skus || []).forEach(function (one) { catOf[String(one.name || '')] = String(one.category || ''); });
   var left = {};
-  ((after && after.rows) || []).concat((after && after.fixed) || []).forEach(function (row) {
+  ((after && after.rows) || []).concat((after && after.fixed) || [], (after && after.project) || [])
+    .forEach(function (row) {
     if (row && row.id) left[String(row.id)] = true;
   });
   var out = [];
@@ -10811,6 +10815,10 @@ function budgetTrashLines_(month, who, before, after, now) {
   (before.fixed || []).forEach(function (row) {
     if (!row || !row.id || left[String(row.id)]) return;
     push('고정비', row, String(row.item || ''), '');
+  });
+  (before.project || []).forEach(function (row) {
+    if (!row || !row.id || left[String(row.id)]) return;
+    push('프로젝트비용', row, String(row.item || ''), '');
   });
   return out;
 }

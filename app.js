@@ -18591,6 +18591,54 @@ if (budgetPlanView) {
     return out;
   };
 
+  /* 프로젝트비용 (12/16) — 고정비와 **똑같은 모양**의 표를 고정비 밑에 하나 더 둔다.
+     달마다 나가는 돈이 아니라 프로젝트 하나에 드는 돈(제작 · 촬영 · 대행 …)을 따로 모아 본다.
+     판에는 plan.project 로 담긴다. 합계(총 예정 · 총 사용 · 카테고리별 · 요약)에는 고정비처럼 들어간다.
+     항목은 정해 둔 것이 없다 — 적은 것이 고르개에 쌓인다 (고정비 항목과 따로 기억한다). */
+  const PROJECT_ITEM_KEY = 'minix-budget-project-items';
+  let projectItemKept = (() => {
+    try {
+      const kept = JSON.parse(localStorage.getItem(PROJECT_ITEM_KEY) || '[]');
+      return Array.isArray(kept) ? kept.filter((one) => typeof one === 'string' && one.trim()) : [];
+    } catch { return []; }
+  })();
+  const projectItemRemember = (name) => {
+    const text = String(name || '').trim();
+    if (!text || projectItemKept.indexOf(text) >= 0) return;
+    projectItemKept = [...projectItemKept, text];
+    try { localStorage.setItem(PROJECT_ITEM_KEY, JSON.stringify(projectItemKept)); } catch { /* 거들기다 */ }
+  };
+  const projectItemList = () => {
+    const out = [];
+    const add = (name) => {
+      const text = String(name || '').trim();
+      if (text && out.indexOf(text) < 0) out.push(text);
+    };
+    costRows('project').forEach((one) => add(one.item));
+    projectItemKept.forEach(add);
+    return out;
+  };
+
+  // 고정비 · 프로젝트비용 표가 같은 코드를 쓴다. 종류마다 다른 것만 여기 모은다.
+  const COST_KINDS = {
+    fixed: { field: 'fixed', name: '고정비', subject: '고정비가', listId: 'bg-fixed-items',
+      items: () => fixedItemList(), remember: (text) => fixedItemRemember(text),
+      note: '프로모션과 상관없이 달마다 나가는 돈입니다' },
+    project: { field: 'project', name: '프로젝트비용', subject: '프로젝트비용이', listId: 'bg-project-items',
+      items: () => projectItemList(), remember: (text) => projectItemRemember(text),
+      note: '프로젝트 단위로 나가는 돈입니다 (제작 · 촬영 · 대행 …)' },
+  };
+  const costKind = (kind) => COST_KINDS[kind] || COST_KINDS.fixed;
+  const costRows = (kind) => {
+    const list = plan[costKind(kind).field];
+    return Array.isArray(list) ? list : [];
+  };
+  const costList = (kind) => {           // 줄을 더할 자리 (없으면 만든다)
+    const field = costKind(kind).field;
+    if (!Array.isArray(plan[field])) plan[field] = [];
+    return plan[field];
+  };
+
   // 판매채널 고르개. 늘 쓰는 곳은 박아 둔다.
   /* 제휴 쪽은 이름이 **정확히** 맞아야 실사용비가 자동으로 붙는다 (서버 규칙표가
      이 글자로 광고그룹을 찾는다). 그래서 손으로 치지 말고 고르개에서 고르도록 넣어 둔다. */
@@ -18682,15 +18730,16 @@ if (budgetPlanView) {
   // 지금 판에 그 줄이 있나 (되살렸거나, 지운 뒤 다시 적은 것)
   const trashBack = (item) => {
     const id = item && item.row && item.row.id;
-    return !!id && (plan.rows.concat(plan.fixed || [])).some((one) => one.id === id);
+    return !!id && plan.rows.concat(costRows('fixed'), costRows('project')).some((one) => one.id === id);
   };
   const trashRestore = (index) => {
     const item = trash.items[index];
     if (!item || !item.row || !fresh || trashBack(item)) return;
     const row = JSON.parse(JSON.stringify(item.row));
     if (item.kind === '고정비') {
-      if (!Array.isArray(plan.fixed)) plan.fixed = [];
-      plan.fixed.push(row);
+      costList('fixed').push(row);
+    } else if (item.kind === '프로젝트비용') {
+      costList('project').push(row);
     } else {
       // SKU 판까지 빠졌으면 판부터 다시 만든다 (판이 없으면 줄이 안 보인다)
       if (row.sku && !plan.skus.some((one) => one.name === row.sku)) {
@@ -18816,18 +18865,25 @@ if (budgetPlanView) {
     const budget = mine.reduce((sum, one) => sum + skuBudget(one.name), 0);
     const planned = mine.reduce((sum, one) => sum + skuSum(one.name).planned, 0);
     const goal = mine.reduce((sum, one) => sum + skuSum(one.name).goal, 0);
-    // 그 카테고리에 붙은 고정비도 예정 · 사용에 함께 넣는다
-    const fixed = fixedSum(name);
+    // 그 카테고리에 붙은 고정비 · 프로젝트비용도 예정 · 사용에 함께 넣는다
+    const fixed = extraSum(name);
     const used = mine.reduce((sum, one) => sum + skuUsed(one.name), 0) + fixed.used;
     return { skus: mine, budget, planned: planned + fixed.plan, goal, used };
   };
 
-  const fixedRows = () => (Array.isArray(plan.fixed) ? plan.fixed : []);
-  const fixedSum = (category) => fixedRows().reduce((all, row) => (
+  const fixedRows = () => costRows('fixed');
+  const costSum = (kind, category) => costRows(kind).reduce((all, row) => (
     category !== undefined && String(row.category || '') !== category ? all : {
       plan: all.plan + (Number(row.plan) || 0),
       used: all.used + (Number(row.used) || 0),
     }), { plan: 0, used: 0 });
+  const fixedSum = (category) => costSum('fixed', category);
+  // 합계에 들어가는 '고정비 + 프로젝트비용'
+  const extraSum = (category) => {
+    const one = costSum('fixed', category);
+    const two = costSum('project', category);
+    return { plan: one.plan + two.plan, used: one.used + two.used };
+  };
 
   // ── 그리기 ──────────────────────────────────────────────────────
   const statBox = (label, value, hint, klass) => `<span class="bg-stat${klass ? ` ${klass}` : ''}">
@@ -18836,9 +18892,9 @@ if (budgetPlanView) {
   // ① 총 예산 — **적는 칸이 없다.** SKU 마다 적은 예산을 더한 값이다.
   const heroCard = () => {
     const sum = budgetAll();
-    const fixed = fixedSum();
-    const made = plannedAll() + fixed.plan;               // 예정 = 프로모션 계획 + 고정비 사용예정
-    // 사용 = 프로모션 줄에 적은 실사용비 + 고정비 실사용비
+    const fixed = extraSum();
+    const made = plannedAll() + fixed.plan;               // 예정 = 프로모션 계획 + 고정비 · 프로젝트비용 사용예정
+    // 사용 = 프로모션 줄에 적은 실사용비 + 고정비 · 프로젝트비용 실사용비
     const used = plan.skus.reduce((all, one) => all + skuUsed(one.name), 0) + fixed.used;
     const known = used > 0;
     const left = sum - used;
@@ -18846,7 +18902,7 @@ if (budgetPlanView) {
       <div class="bg-hero-head">
         <h3>퍼포먼스 ${escape(month.slice(2, 4))}년 ${escape(String(Number(month.slice(5, 7))))}월 총 예산</h3>
         <small class="bg-hero-note">예산은 SKU ${num(plan.skus.length)}개의 합 ·
-          예정 · 사용에는 고정비가 함께 들어갑니다</small>
+          예정 · 사용에는 고정비 · 프로젝트비용이 함께 들어갑니다</small>
       </div>
       <div class="bg-stats">
         ${statBox('총 예산', eok(sum), sum ? won(sum) : (editing ? 'SKU 마다 예산을 적어 주세요' : '아직 안 적었습니다'))}
@@ -18858,7 +18914,7 @@ if (budgetPlanView) {
         ${statBox('잔여(%)', known ? pct(left, sum) : '—', '예산 − 사용')}
       </div>
       <p class="bg-line bg-hero-line${sum && made > sum ? ' is-over' : ''}">${!sum || !made ? ''
-    : `프로모션 · 고정비로 짜 둔 금액은 <b>${eok(made)}</b> 입니다 — ${made > sum
+    : `프로모션 · 고정비 · 프로젝트비용으로 짜 둔 금액은 <b>${eok(made)}</b> 입니다 — ${made > sum
       ? `SKU 예산 합보다 <b>${eok(made - sum)}</b> 많습니다.`
       : made === sum ? '예산과 딱 맞습니다.' : `아직 <b>${eok(sum - made)}</b> 안 짰습니다.`}`}</p>
     </div>`;
@@ -18872,6 +18928,7 @@ if (budgetPlanView) {
      고정비는 실사용비를 직접 적으므로 나눌 것 없이 그대로 한 줄을 차지한다. */
   const NO_GROUP = '(구분 없음)';
   const FIXED_GROUP = '고정비';
+  const PROJECT_GROUP = '프로젝트비용';
 
   const groupSums = () => {
     const out = {};
@@ -18888,11 +18945,15 @@ if (budgetPlanView) {
     if (fixed.plan || fixed.used) {
       out[FIXED_GROUP] = { plan: fixed.plan, used: fixed.used };
     }
+    const project = costSum('project');
+    if (project.plan || project.used) {
+      out[PROJECT_GROUP] = { plan: project.plan, used: project.used };
+    }
 
-    // 정해 둔 구분을 앞에, 직접 적은 것을 뒤에, 고정비를 맨 끝에 둔다
+    // 정해 둔 구분을 앞에, 직접 적은 것을 뒤에, 고정비 · 프로젝트비용을 맨 끝에 둔다
     const order = GROUPS.concat(Object.keys(out).filter((one) =>
-      GROUPS.indexOf(one) < 0 && one !== FIXED_GROUP && one !== NO_GROUP))
-      .concat([NO_GROUP, FIXED_GROUP]);
+      GROUPS.indexOf(one) < 0 && one !== FIXED_GROUP && one !== PROJECT_GROUP && one !== NO_GROUP))
+      .concat([NO_GROUP, FIXED_GROUP, PROJECT_GROUP]);
     return order.filter((one) => out[one]).map((one) => ({
       name: one, plan: out[one].plan, used: out[one].used,
     }));
@@ -18935,9 +18996,9 @@ if (budgetPlanView) {
         <small><i class="bg-key is-plan"></i>예정 &nbsp;<i class="bg-key is-used"></i>사용
           · 고리 하나가 구분 하나입니다 — 가운데 숫자는 예정 대비 사용률</small></h3></div>
       ${rows.length ? `<div class="bg-rings">${rows.map(donut).join('')}</div>`
-    : '<p class="perf-note">아직 짠 것이 없습니다. 아래 프로모션 · 고정비에 적으면 여기에 모입니다.</p>'}
+    : '<p class="perf-note">아직 짠 것이 없습니다. 아래 프로모션 · 고정비 · 프로젝트비용에 적으면 여기에 모입니다.</p>'}
       <p class="perf-note">예정은 프로모션 줄의 광고비, 사용은 그 줄에 적은 <b>실사용비</b>입니다.
-        고정비도 적어 둔 사용예정 · 실사용비를 그대로 씁니다.</p>
+        고정비 · 프로젝트비용은 적어 둔 사용예정 · 실사용비를 그대로 씁니다.</p>
     </div>`;
   };
 
@@ -18951,7 +19012,7 @@ if (budgetPlanView) {
       <div class="bg-stats">
         ${statBox('총 목표수량', one.goal ? `${num(one.goal)}대` : '—', '')}
         ${statBox('총 예산', eok(one.budget), one.budget ? won(one.budget) : '')}
-        ${statBox('총 예정', eok(one.planned), '프로모션(실사용비 · 없으면 광고비) + 고정비',
+        ${statBox('총 예정', eok(one.planned), '프로모션(실사용비 · 없으면 광고비) + 고정비 · 프로젝트비용',
     one.budget && one.planned > one.budget ? 'is-over' : '')}
         ${statBox('총 사용', one.used === null ? '—' : eok(one.used),
     one.used === null ? '아직 안 받았습니다' : '실제 광고비')}
@@ -19039,7 +19100,8 @@ if (budgetPlanView) {
   let dragId = '';
   const listOf = (id) => {
     if (plan.rows.some((one) => one.id === id)) return plan.rows;
-    return fixedRows().some((one) => one.id === id) ? fixedRows() : null;
+    if (costRows('fixed').some((one) => one.id === id)) return costRows('fixed');
+    return costRows('project').some((one) => one.id === id) ? costRows('project') : null;
   };
   const moveRow = (fromId, toId, after) => {
     if (!fromId || !toId || fromId === toId) return false;
@@ -19730,12 +19792,12 @@ if (budgetPlanView) {
 
   /* 고정비 표. 한 줄이 항목 하나다.
        사용예정 · 실사용비만 적고 잔여비 · 사용(%) · 잔여(%) 는 그 자리에서 센다. */
-  const fixedLine = (row) => {
+  const costLine = (kind) => (row) => {
     const want = Number(row.plan) || 0;
     const paid = Number(row.used) || 0;
     const spare = want - paid;
     const id = escape(row.id);
-    const pick = (key, list, value, empty) => `<select data-bg="${key}" data-row="${id}">
+    const pick = (key, list, value, empty) => `<select data-bg="${key}" data-kind="${kind}" data-row="${id}">
       <option value=""${value ? '' : ' selected'}>${escape(empty)}</option>
       ${list.map((one) => `<option${one === value ? ' selected' : ''}>${escape(one)}</option>`).join('')}
     </select>`;
@@ -19761,16 +19823,16 @@ if (budgetPlanView) {
         title="끌어서 차례를 바꿉니다"><i data-lucide="grip-vertical"></i></span></td>
       <td>${pick('fixedCat', CATEGORIES, row.category, '공통')}</td>
       <td>${pick('fixedSku', skus, row.sku, '공통')}</td>
-      <td><input type="text" class="bg-item" data-bg="fixedItem" data-row="${id}"
-        list="bg-fixed-items" value="${escape(row.item || '')}" placeholder="고르거나 적기"></td>
-      <td class="perf-num"><input type="text" class="bg-num" data-bg="fixedPlan" data-row="${id}"
+      <td><input type="text" class="bg-item" data-bg="fixedItem" data-kind="${kind}" data-row="${id}"
+        list="${costKind(kind).listId}" value="${escape(row.item || '')}" placeholder="고르거나 적기"></td>
+      <td class="perf-num"><input type="text" class="bg-num" data-bg="fixedPlan" data-kind="${kind}" data-row="${id}"
         value="${escape(want ? commaNum(want) : '')}" placeholder="0"></td>
-      <td class="perf-num"><input type="text" class="bg-num" data-bg="fixedUsed" data-row="${id}"
+      <td class="perf-num"><input type="text" class="bg-num" data-bg="fixedUsed" data-kind="${kind}" data-row="${id}"
         value="${escape(paid ? commaNum(paid) : '')}" placeholder="0"></td>
       <td class="perf-num${spare < 0 ? ' is-minus' : ''}">${want ? won(spare) : dash}</td>
       <td class="perf-num">${pct(paid, want)}</td>
       <td class="perf-num">${want ? pct(spare, want) : '—'}</td>
-      <td class="bg-kill"><button type="button" data-bg="fixedDrop" data-row="${id}"
+      <td class="bg-kill"><button type="button" data-bg="fixedDrop" data-kind="${kind}" data-row="${id}"
         title="이 줄을 지웁니다"><i data-lucide="x"></i></button></td>
     </tr>`;
   };
@@ -19792,13 +19854,14 @@ if (budgetPlanView) {
       ? ` · 애드부스트 성과 시트 최종 적재 <b>${escape(gfa)}</b>` : ''}`;
   };
 
-  const fixedCard = () => {
-    const rows = fixedRows();
-    const sum = fixedSum();
+  const costCard = (kind) => {
+    const info = costKind(kind);
+    const rows = costRows(kind);
+    const sum = costSum(kind);
     const spare = sum.plan - sum.used;
     const wide = editing ? 10 : 8;   // 고칠 때는 손잡이 · 지우기 두 칸이 더 붙는다
-    return `<div class="tool-list-head bg-title"><h3>고정비
-      <small>프로모션과 상관없이 달마다 나가는 돈입니다${fixedStamp()}</small></h3></div>
+    return `<div class="tool-list-head bg-title"><h3>${escape(info.name)}
+      <small>${escape(info.note)}${kind === 'fixed' ? fixedStamp() : ''}</small></h3></div>
     <div class="tool-card">
       <div class="bg-stats">
         ${statBox('사용예정', eok(sum.plan), sum.plan ? won(sum.plan) : (editing ? '적어 주세요' : '아직 없습니다'))}
@@ -19807,7 +19870,7 @@ if (budgetPlanView) {
         ${statBox('사용(%)', pct(sum.used, sum.plan), '')}
         ${statBox('잔여(%)', sum.plan ? pct(spare, sum.plan) : '—', '')}
       </div>
-      ${editing ? `<datalist id="bg-fixed-items">${fixedItemList()
+      ${editing ? `<datalist id="${info.listId}">${info.items()
     .map((one) => `<option value="${escape(one)}">`).join('')}</datalist>` : ''}
       <div class="tool-table-wrap"><table class="tool-table bg-table bg-fixed">
         <thead><tr>
@@ -19817,13 +19880,14 @@ if (budgetPlanView) {
           <th class="perf-num">잔여비</th><th class="perf-num">사용(%)</th><th class="perf-num">잔여(%)</th>
           ${editing ? '<th></th>' : ''}
         </tr></thead>
-        <tbody>${rows.length ? rows.map(fixedLine).join('')
+        <tbody>${rows.length ? rows.map(costLine(kind)).join('')
     : `<tr><td colspan="${wide}" class="bg-none">${editing
-      ? '아직 적어 둔 고정비가 없습니다. 아래에서 줄을 더해 주세요.' : '적어 둔 고정비가 없습니다.'}</td></tr>`}</tbody>
+      ? `아직 적어 둔 ${escape(info.subject)} 없습니다. 아래에서 줄을 더해 주세요.`
+      : `적어 둔 ${escape(info.subject)} 없습니다.`}</td></tr>`}</tbody>
       </table></div>
       ${editing ? `<div class="bg-row-tools">
-        <button type="button" class="tool-add bg-add" data-bg="fixedAdd">
-          <i data-lucide="plus"></i>고정비 줄 추가</button>
+        <button type="button" class="tool-add bg-add" data-bg="fixedAdd" data-kind="${kind}">
+          <i data-lucide="plus"></i>${escape(info.name)} 줄 추가</button>
         ${rows.length > 1 ? '<small>손잡이(⠿)를 끌면 차례를 손으로 바꿀 수 있습니다.</small>' : ''}
       </div>` : ''}
     </div>`;
@@ -20033,7 +20097,8 @@ if (budgetPlanView) {
       ${summaryCard()}
       <div class="tool-list-head bg-title"><h3>카테고리별</h3></div>
       ${categoryCards()}
-      ${fixedCard()}
+      ${costCard('fixed')}
+      ${costCard('project')}
       <div class="tool-list-head bg-title"><h3>프로모션</h3></div>
       ${events()}
       ${mixPanel()}
@@ -20203,7 +20268,7 @@ if (budgetPlanView) {
         useBudget(body.budget);
         keepBudget(body.month, body.budget);
         // 아직 아무것도 안 짠 달은 읽을 것이 없다. 바로 고치기로 연다.
-        editing = !plan.skus.length && !fixedRows().length;
+        editing = !plan.skus.length && !fixedRows().length && !costRows('project').length;
         fresh = true;
         status = 'ready';
         render();
@@ -20362,8 +20427,10 @@ if (budgetPlanView) {
     const kinds = plan.skus.length;
     const sum = budgetAll();
     const fixed = fixedRows().length;
-    const what = kinds || many || fixed || sum
+    const project = costRows('project').length;
+    const what = kinds || many || fixed || project || sum
       ? `SKU ${num(kinds)}개 · 프로모션 ${num(many)}줄` + (fixed ? ` · 고정비 ${num(fixed)}줄` : '')
+        + (project ? ` · 프로젝트비용 ${num(project)}줄` : '')
         + (sum ? ` · 총 예산 ${eok(sum)}` : '')
       : '아직 아무것도 안 짠 달입니다';
     if (!window.confirm(`${month} 을 통째로 지웁니다.\n\n${what}\n\n되돌릴 수 없습니다. 지울까요?`)) return;
@@ -20522,14 +20589,14 @@ if (budgetPlanView) {
     // 사람이 보는 것은 월별 예산 문서다. 그쪽을 먼저 연다.
     if (what === 'sheetOpen') { window.open(tableUrl || sheetUrl || SHEET_URL, '_blank', 'noopener'); return; }
     if (what === 'fixedAdd') {
-      if (!Array.isArray(plan.fixed)) plan.fixed = [];
-      plan.fixed.push({ id: uid(), category: '', sku: '', item: '', plan: 0, used: 0 });
+      costList(hit.dataset.kind).push({ id: uid(), category: '', sku: '', item: '', plan: 0, used: 0 });
       render();
       save();
       return;
     }
     if (what === 'fixedDrop') {
-      plan.fixed = fixedRows().filter((one) => one.id !== hit.dataset.row);
+      const field = costKind(hit.dataset.kind).field;
+      plan[field] = costRows(hit.dataset.kind).filter((one) => one.id !== hit.dataset.row);
       render();
       save();
       return;
@@ -20642,7 +20709,7 @@ if (budgetPlanView) {
       return;
     }
     if (what === 'fixedCat' || what === 'fixedSku' || what === 'fixedItem') {
-      const one = fixedRows().find((line) => line.id === hit.dataset.row);
+      const one = costRows(hit.dataset.kind).find((line) => line.id === hit.dataset.row);
       if (!one) return;
       if (what === 'fixedCat') {
         one.category = hit.value;
@@ -20656,7 +20723,7 @@ if (budgetPlanView) {
         if (one.sku) one.category = categoryOf(one.sku);
       } else {
         one.item = String(hit.value || '').trim().replace(/\s+/g, ' ');
-        fixedItemRemember(one.item);   // 다음 달에도 고를 수 있게 목록에 남긴다
+        costKind(hit.dataset.kind).remember(one.item);   // 다음 달에도 고를 수 있게 목록에 남긴다
       }
       render();
       save();
@@ -20740,7 +20807,7 @@ if (budgetPlanView) {
       : (formula ? `= ${commaNum(value)}` : '');
     if (what === 'cost') hit.classList.toggle('is-manual', value > 0);
     if (what === 'fixedPlan' || what === 'fixedUsed') {
-      const one = fixedRows().find((line) => line.id === hit.dataset.row);
+      const one = costRows(hit.dataset.kind).find((line) => line.id === hit.dataset.row);
       if (!one) return;
       one[what === 'fixedPlan' ? 'plan' : 'used'] = value;
     } else if (what === 'skuBudget') {
