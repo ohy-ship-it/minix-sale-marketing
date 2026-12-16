@@ -1520,19 +1520,30 @@ function weeklyRoster_(grid, week) {
   var order = [];
   var names = {};
   WEEKLY_FIXED_PEOPLE.forEach(function (one) { order.push(one[0]); names[one[0]] = one[1]; });
-  var doneKeys = {};
+  var state = {};   // 이번 주 — 'done' 작성완료 · 그 밖의 값은 작성 중 (저장은 했다)
   grid.forEach(function (row) {
     var day = String(row[0]).trim();
     var key = String(row[1] || '').trim();
     if (!key || day === '__roster' || key === WEEKLY_SHARED_PART) return;
     if (order.indexOf(key) < 0) order.push(key);
     if (String(row[2] || '').trim()) names[key] = String(row[2]).trim();
-    if (weeklyDay_(row[0]) === week && String(row[4]) === 'done') doneKeys[key] = true;
+    if (weeklyDay_(row[0]) === week) state[key] = String(row[4]) === 'done' ? 'done' : 'wip';
   });
   var people = order.filter(function (key) { return !hidden[key]; });
-  var left = people.filter(function (key) { return !doneKeys[key]; })
-    .map(function (key) { return names[key] || key; });
-  return { total: people.length, done: people.length - left.length, left: left };
+  var nameOf = function (key) { return names[key] || key; };
+  // writing = 이번 주에 저장은 했지만 작성완료를 안 누른 사람 · none = 이번 주에 아직 아무것도 안 쓴 사람
+  var writing = people.filter(function (key) { return state[key] === 'wip'; }).map(nameOf);
+  var none = people.filter(function (key) { return !state[key]; }).map(nameOf);
+  return { total: people.length, done: people.length - writing.length - none.length,
+    left: writing.concat(none), writing: writing, none: none };
+}
+
+// '작성 중: A · 안 씀: B' — 비어 있는 쪽은 뺀다
+function weeklyLeftText_(roster, gap) {
+  var parts = [];
+  if (roster.writing.length) parts.push('작성 중: ' + roster.writing.join(', '));
+  if (roster.none.length) parts.push('아직 안 쓴 사람: ' + roster.none.join(', '));
+  return parts.join(gap);
 }
 
 // ── 주간미팅 작성완료 알림 (슬랙) ─────────────────────────────────────
@@ -1546,6 +1557,7 @@ function weeklyDoneNotify_(week, part, name, grid) {
 
     var roster = weeklyRoster_(grid, week);
     var total = roster.total, done = roster.done, left = roster.left;
+    var leftText = weeklyLeftText_(roster, ' · ');
 
     var start = new Date(week + 'T00:00:00+09:00');
     var end = new Date(start.getTime() + 6 * 86400000);
@@ -1553,7 +1565,7 @@ function weeklyDoneNotify_(week, part, name, grid) {
     var text = ':white_check_mark: *' + (name || part) + '* 님이 주간미팅 작성을 완료했습니다'
       + ' (' + fmt(start) + '~' + fmt(end) + ' 주)'
       + '\n완료 ' + done + '/' + total
-      + (left.length ? ' · 남은 사람: ' + left.join(', ') : ' · 모두 완료 :tada:');
+      + (left.length ? ' · ' + leftText : ' · 모두 완료 :tada:');
     var response = UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json',
       payload: JSON.stringify({ text: text }), muteHttpExceptions: true });
     if (response.getResponseCode() >= 400) {
@@ -1581,16 +1593,16 @@ function weeklyRemindText_() {
   var end = new Date(start.getTime() + 6 * 86400000);
   var fmt = function (d) { return Utilities.formatDate(d, 'Asia/Seoul', 'M/d'); };
 
-  var left = [];
+  var leftText = '';
   try {
     var sheet = weeklySheet_();
     var grid = sheet.getLastRow() > 1
       ? sheet.getRange(2, 1, sheet.getLastRow() - 1, WEEKLY_HEADERS.length).getValues() : [];
-    left = weeklyRoster_(grid, week).left;
+    leftText = weeklyLeftText_(weeklyRoster_(grid, week), '\n');
   } catch (ignore) { /* 못 읽어도 안내는 보낸다 */ }
 
   return ':memo: *주간미팅 작성 안내*\n이번 주(' + fmt(start) + '~' + fmt(end) + ') 주간미팅을 작성해 주세요.'
-    + (left.length ? '\n아직 안 쓴 사람: ' + left.join(', ') : '')
+    + (leftText ? '\n' + leftText : '')
     + '\n<' + WEEKLY_REMIND_URL + '|주간미팅 작성 열기>';
 }
 
@@ -3139,7 +3151,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-3';
+var META_MAKE_BUILD = '12/16-4';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
