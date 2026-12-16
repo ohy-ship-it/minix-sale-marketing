@@ -7,6 +7,8 @@ GFA 는 공개 API 가 없어 **이 PC 의 크롬**이 관리 화면을 읽어�
     py gfa_watch.py              쪽지가 있으면 적재하고, 없으면 아무 말 없이 끝난다
     py gfa_watch.py --loud       쪽지가 없을 때도 그렇다고 적는다 (손으로 확인할 때)
 
+끝에 한 시간에 한 번 GFA 소재 검수상태도 확인한다 (gfa_inspect.py — 바뀐 것만 슬랙).
+
 작업 스케줄러가 이걸 몇 분마다 부른다 (gfa_schedule.ps1 이 등록해 준다).
 적재 자체는 gfa_load.bat 을 그대로 부른다 — 로그도 실패 처리도 한 곳에 모아 두려는 것이다.
 """
@@ -57,6 +59,18 @@ def note(line: str) -> None:
 
 
 def main() -> int:
+    code = handle_job()
+    # 한 시간에 한 번, GFA 소재 검수상태도 본다 (바뀐 것만 슬랙으로). 적재와 같은 크롬을 쓰므로
+    # 적재가 끝난 뒤 같은 차례에 부른다 — 따로 예약하면 두 작업이 한 크롬을 동시에 쥔다.
+    try:
+        import gfa_inspect
+        gfa_inspect.run()
+    except Exception as error:
+        note(f"검수 확인 실패 — {type(error).__name__}: {error}")
+    return code
+
+
+def handle_job() -> int:
     parser = argparse.ArgumentParser(description="시트의 GFA 적재 요청을 집어다 돌린다")
     parser.add_argument("--loud", action="store_true",
                         help="쪽지가 없을 때도 그렇다고 적는다")

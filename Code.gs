@@ -2663,6 +2663,8 @@ function handleAction_(payload) {
     // 시트에서 '지금 적재' 를 누르면 쪽지가 남고, PC 가 이 둘로 집어 가고 결과를 적는다
     if (payload.action === 'naverJobPeek') return naverJobPeek_();
     if (payload.action === 'naverJobDone') return naverJobDone_(payload);
+    // GFA 소재 검수상태 — PC(gfa_inspect.py)가 한 시간마다 넘기면 지난번과 비교해 슬랙으로
+    if (payload.action === 'gfaInspectPush') return gfaInspectPush_(payload);
     // 네이버 검색광고(브랜드검색) — GFA 와 달리 공개 API 가 있어 여기서 바로 부른다
     if (payload.action === 'naverSaAccounts') return { ok: true, accounts: naverSaAccounts_() };
     if (payload.action === 'naverSaReport') return naverSaReport_(payload);
@@ -3157,7 +3159,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-5';
+var META_MAKE_BUILD = '12/16-6';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -8611,6 +8613,94 @@ function bsInspectRun(event) {
       : '소재 ' + tree.ads.length + '건 확인 · 바뀐 것 ' + changes.length + '건' + (changes.length ? ' 보냄' : '');
     Logger.log(message + (event ? ' (트리거)' : ''));
     return message;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ── GFA 검수상태 알림 (슬랙) ───────────────────────────────────────
+// GFA 는 공개 API 가 없어 Apps Script 가 직접 못 읽는다. 상시 켜 둔 PC 의 gfa_inspect.py 가
+// 띄워 둔 크롬으로 소재 목록을 읽어 한 시간마다 넘기면, 여기서 「GFA검수」 탭과 비교해
+// 바뀐 것만 브랜드검색과 같은 채널(SLACK_WEBHOOK_BS_INSPECT)로 보낸다.
+var GFA_INSPECT_SHEET = 'GFA검수';
+var GFA_INSPECT_LABEL = {
+  PENDING: ':hourglass_flowing_sand: 검수중',
+  REJECT: ':no_entry: 반려',
+  ACCEPT: ':white_check_mark: 승인',
+  PENDING_IN_OPERATION: ':hourglass_flowing_sand: 승인 (수정사항 검수중)',
+  REJECT_IN_OPERATION: ':warning: 승인 (수정사항 반려)',
+  DELETED: ':wastebasket: 삭제'
+};
+
+function gfaInspectLabel_(code) {
+  return GFA_INSPECT_LABEL[code] || code || '(없음)';
+}
+
+/* 브랜드검색(bsInspectRun)과 같은 규칙:
+   처음(탭이 비었을 때)은 지금 상태만 적고 보내지 않는다. 처음 보는 소재가 검수중이면 적기만 한다.
+   이번에 안 넘어온 소재(광고그룹을 껐거나 한 번 못 읽음)는 지우지 않고, 30일 안 보이면 지운다. */
+function gfaInspectPush_(payload) {
+  var list = (payload && payload.rows) || [];
+  if (!list.length) return { ok: false, error: '소재가 비어 왔습니다' };
+  var hook = cleanToken_(PropertiesService.getScriptProperties().getProperty('SLACK_WEBHOOK_BS_INSPECT'));
+  if (!/^https:\/\/hooks\.slack\.com\//.test(hook)) {
+    return { ok: false, error: 'SLACK_WEBHOOK_BS_INSPECT 스크립트 속성이 없거나 슬랙 웹훅 주소가 아닙니다' };
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, error: '앞선 확인이 아직 도는 중입니다' };
+  try {
+    var book = SpreadsheetApp.openById(SHEET_ID);
+    var sheet = book.getSheetByName(GFA_INSPECT_SHEET);
+    if (!sheet) {
+      sheet = book.insertSheet(GFA_INSPECT_SHEET, book.getNumSheets());
+      sheet.getRange(1, 1, 1, BS_INSPECT_HEADERS.length).setValues([BS_INSPECT_HEADERS]).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+    }
+    var width = BS_INSPECT_HEADERS.length;
+    var rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues() : [];
+    var first = !rows.length;
+    var before = {};
+    rows.forEach(function (row) { before[String(row[0])] = row; });
+
+    var now = new Date();
+    var changes = [];
+    list.forEach(function (one) {
+      var id = String(one.id || '');
+      var to = String(one.status || '');
+      if (!id || !to) return;
+      var old = before[id];
+      var was = old ? String(old[4]) : '';
+      var quietNew = !old && (to === 'PENDING' || to === 'PENDING_IN_OPERATION');
+      if (!first && was !== to && !quietNew) {
+        changes.push({ campaign: String(one.campaign || ''), group: String(one.adset || ''),
+          ad: String(one.name || ''), from: was, to: to });
+      }
+      before[id] = [id, String(one.campaign || ''), String(one.adset || ''), String(one.name || ''), to, now];
+    });
+
+    var cutoff = now.getTime() - BS_INSPECT_KEEP_DAYS * 86400000;
+    var keep = Object.keys(before).map(function (id) { return before[id]; })
+      .filter(function (row) { return new Date(row[5]).getTime() >= cutoff; });
+    if (rows.length) sheet.getRange(2, 1, rows.length, width).clearContent();
+    if (keep.length) sheet.getRange(2, 1, keep.length, width).setValues(keep);
+
+    if (changes.length) {
+      var text = ':bell: *GFA 검수상태 변경*\n' + changes.map(function (one) {
+        var result = one.from ? gfaInspectLabel_(one.from) + ' → ' + gfaInspectLabel_(one.to)
+          : gfaInspectLabel_(one.to);
+        return '캠페인명 : ' + one.campaign + '\n- 광고그룹명 : ' + one.group
+          + '\n- 소재명 : ' + one.ad + '  |  검수결과 : ' + result;
+      }).join('\n\n');
+      var response = UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json',
+        payload: JSON.stringify({ text: text }), muteHttpExceptions: true });
+      if (response.getResponseCode() >= 400) {
+        return { ok: false, error: '슬랙 웹훅 (HTTP ' + response.getResponseCode() + '): '
+          + response.getContentText() };
+      }
+    }
+    var message = first ? '처음이라 지금 상태 ' + list.length + '건만 적었습니다 (알림 없음)'
+      : '소재 ' + list.length + '건 확인 · 바뀐 것 ' + changes.length + '건' + (changes.length ? ' 보냄' : '');
+    return { ok: true, message: message, changed: changes.length };
   } finally {
     lock.releaseLock();
   }
