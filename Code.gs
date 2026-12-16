@@ -1501,6 +1501,40 @@ function weeklyPut_(payload) {
   return { ok: true, week: week, part: part, savedAt: new Date().toISOString(), notice: notice };
 }
 
+/* 이번 주에 써야 할 사람 · 쓴 사람 · 안 쓴 사람 (작성완료 알림 · 작성 안내가 같이 쓴다).
+   사람 명단은 화면(app.js 주간미팅)과 같게 센다 —
+     정해 둔 셋 + 시트 어느 주에든 줄이 있는 사람 − 뺀 인원(__roster · hidden)
+   '전체 공유'(notice) 는 공지 칸이라 사람으로 세지 않는다.
+   예전에는 그 주에 줄이 있는 칸만 세서, 아직 한 번도 저장 안 한 사람이 명단에서 빠졌고
+   '전체 공유' 가 '남은 사람' 으로 나왔다 (12/16 고침). */
+var WEEKLY_SHARED_PART = 'notice';
+var WEEKLY_FIXED_PEOPLE = [['jinbin', '김진빈'], ['jungmin', '이정민'], ['seoyoung', '김서영']];
+
+function weeklyRoster_(grid, week) {
+  var hidden = {};
+  grid.forEach(function (row) {
+    if (String(row[0]).trim() === '__roster' && String(row[1]).trim() === 'hidden') {
+      String(row[3] || '').split(',').forEach(function (key) { if (key.trim()) hidden[key.trim()] = true; });
+    }
+  });
+  var order = [];
+  var names = {};
+  WEEKLY_FIXED_PEOPLE.forEach(function (one) { order.push(one[0]); names[one[0]] = one[1]; });
+  var doneKeys = {};
+  grid.forEach(function (row) {
+    var day = String(row[0]).trim();
+    var key = String(row[1] || '').trim();
+    if (!key || day === '__roster' || key === WEEKLY_SHARED_PART) return;
+    if (order.indexOf(key) < 0) order.push(key);
+    if (String(row[2] || '').trim()) names[key] = String(row[2]).trim();
+    if (weeklyDay_(row[0]) === week && String(row[4]) === 'done') doneKeys[key] = true;
+  });
+  var people = order.filter(function (key) { return !hidden[key]; });
+  var left = people.filter(function (key) { return !doneKeys[key]; })
+    .map(function (key) { return names[key] || key; });
+  return { total: people.length, done: people.length - left.length, left: left };
+}
+
 // ── 주간미팅 작성완료 알림 (슬랙) ─────────────────────────────────────
 // 누가 '작성완료' 를 누르면(작성 중 → 완료로 바뀔 때만) 슬랙으로 한 줄 보낸다.
 // 웹훅 주소는 스크립트 속성 SLACK_WEBHOOK_WEEKLY 에 둔다 — 이 파일은 공개 저장소에 올라간다.
@@ -1510,21 +1544,8 @@ function weeklyDoneNotify_(week, part, name, grid) {
     var hook = cleanToken_(PropertiesService.getScriptProperties().getProperty('SLACK_WEBHOOK_WEEKLY'));
     if (!/^https:\/\/hooks\.slack\.com\//.test(hook)) return 'SLACK_WEBHOOK_WEEKLY 없음 — 알림 안 보냄';
 
-    // 뺀 인원(설정 줄)은 세지 않는다
-    var hidden = {};
-    grid.forEach(function (row) {
-      if (String(row[0]).trim() === '__roster' && String(row[1]).trim() === 'hidden') {
-        String(row[3] || '').split(',').forEach(function (key) { if (key.trim()) hidden[key.trim()] = true; });
-      }
-    });
-    var total = 0, done = 0, left = [];
-    grid.forEach(function (row) {
-      var key = String(row[1] || '').trim();
-      if (weeklyDay_(row[0]) !== week || !key || hidden[key]) return;
-      total++;
-      if (String(row[4]) === 'done') done++;
-      else left.push(String(row[2] || key));
-    });
+    var roster = weeklyRoster_(grid, week);
+    var total = roster.total, done = roster.done, left = roster.left;
 
     var start = new Date(week + 'T00:00:00+09:00');
     var end = new Date(start.getTime() + 6 * 86400000);
@@ -1565,17 +1586,7 @@ function weeklyRemindText_() {
     var sheet = weeklySheet_();
     var grid = sheet.getLastRow() > 1
       ? sheet.getRange(2, 1, sheet.getLastRow() - 1, WEEKLY_HEADERS.length).getValues() : [];
-    var hidden = {};
-    grid.forEach(function (row) {
-      if (String(row[0]).trim() === '__roster' && String(row[1]).trim() === 'hidden') {
-        String(row[3] || '').split(',').forEach(function (key) { if (key.trim()) hidden[key.trim()] = true; });
-      }
-    });
-    grid.forEach(function (row) {
-      var key = String(row[1] || '').trim();
-      if (weeklyDay_(row[0]) !== week || !key || hidden[key]) return;
-      if (String(row[4]) !== 'done') left.push(String(row[2] || key));
-    });
+    left = weeklyRoster_(grid, week).left;
   } catch (ignore) { /* 못 읽어도 안내는 보낸다 */ }
 
   return ':memo: *주간미팅 작성 안내*\n이번 주(' + fmt(start) + '~' + fmt(end) + ') 주간미팅을 작성해 주세요.'
@@ -3128,7 +3139,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-2';
+var META_MAKE_BUILD = '12/16-3';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
