@@ -38,6 +38,7 @@ STAMP = HERE / "gfa-inspect-last.txt"
 LOG = str(HERE / "gfa-inspect.log")
 EVERY_MINUTES = 60
 PORT = 9222
+WATCH_ADSET = {"RUNNABLE", "BEFORE_STARTING", "LEARNING", "LEARNING_LIMITED"}
 
 
 def due() -> bool:
@@ -74,10 +75,11 @@ def load_running() -> bool:
 
 
 def creatives(driver, account: str) -> list:
-    """켜져 있는 캠페인 아래, 상태가 '운영가능'(RUNNABLE)인 광고그룹의 소재와 검수상태.
+    """켜져 있는 캠페인 아래, 상태가 운영가능 · 시작전 · 학습중 · 학습제한인 광고그룹의 소재와 검수상태.
 
     소재 목록은 광고그룹 단위로만 물을 수 있다. 시작전 · 학습중 · 종료 · 타겟 비활성 같은
-    다른 상태의 광고그룹은 보지 않는다 (12/16 요청 — 켜진 캠페인 중 운영가능만).
+    종료 · 타겟 비활성 광고그룹은 보지 않는다 (12/16 운영가능만 → 12/17 새 소재가 올라가는 시작전과
+    학습중 · 학습제한도 본다 — 시작전만 빼면 오픈 전 검수 결과를 놓친다).
     키는 초안 번호(no)다. realCreativeNo 는 승인 전에는 비어 있다가 생겨서, 그걸 쓰면
     검수중 → 승인 이 '새 소재' 로 보여 '검수중 → 승인' 대신 '승인' 만 나간다.
     """
@@ -85,7 +87,7 @@ def creatives(driver, account: str) -> list:
             if row.get("activated") and not row.get("deleted")}
     adsets = [row for row in list_all(driver, ADSET_LIST_PATH.format(account=account))
               if row.get("no") is not None and not row.get("deleted")
-              and str(row.get("campaignNo")) in live and row.get("status") == "RUNNABLE"]
+              and str(row.get("campaignNo")) in live and row.get("status") in WATCH_ADSET]
     out, failed = [], 0
     for adset in adsets:
         for page in range(MAX_PAGES):
@@ -111,7 +113,7 @@ def creatives(driver, account: str) -> list:
                 })
             if not rows or not isinstance(body, dict) or body.get("last", True):
                 break
-    print(f"  켜진 캠페인 {len(live)}개 · 운영가능 광고그룹 {len(adsets)}개 · 소재 {len(out)}건" + (f" · 못 읽은 광고그룹 {failed}개" if failed else ""))
+    print(f"  켜진 캠페인 {len(live)}개 · 볼 광고그룹 {len(adsets)}개 · 소재 {len(out)}건" + (f" · 못 읽은 광고그룹 {failed}개" if failed else ""))
     return out
 
 
@@ -157,7 +159,7 @@ def run(force: bool = False, account: str = DEFAULT_ACCOUNT) -> int:
         return 1
 
     if not rows:
-        note(LOG, "건너뜀 · 볼 소재가 없습니다 (켜진 캠페인에 운영가능 광고그룹이 없거나 못 읽음)")
+        note(LOG, "건너뜀 · 볼 소재가 없습니다 (켜진 캠페인에 볼 광고그룹이 없거나 못 읽음)")
         return 1
     try:
         answer = push(rows)
