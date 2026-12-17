@@ -153,21 +153,40 @@ def open_token(driver, login_wait: int):
         driver.get(ADMIN_PAGE)
     except Exception:
         close_alert(driver)
+    from cafe24_autologin import is_login_url, login_notice, press_login
+
     deadline = time.time() + login_wait
     told = False
+    clicked = False
+    cdp = lambda method, params: driver.execute_cdp_cmd(method, params)
     while time.time() < deadline:
         time.sleep(2)
         if close_alert(driver):
             if not told:
-                print("카페24 관리자 세션이 끊겼습니다 — 열린 크롬 창에서 로그인해 주세요.")
+                print("카페24 관리자 세션이 끊겼습니다 — 로그인 화면이 뜨면 로그인 버튼을 눌러 봅니다.")
                 told = True
             continue
-        if "cafe24analytics" not in current_url(driver):
+        url = current_url(driver)
+        if "cafe24analytics" not in url:
             if not told:
-                print("카페24 관리자 로그인이 필요합니다 — 열린 크롬 창에서 로그인해 주세요.")
+                print("카페24 관리자 로그인이 필요합니다 — 로그인 화면이 뜨면 로그인 버튼을 눌러 봅니다.")
                 told = True
-            if "/disp/admin" in current_url(driver):     # 로그인 끝나고 대시보드로 갔으면 다시 메뉴로
+            if "/disp/admin" in url:                     # 로그인 끝나고 대시보드로 갔으면 다시 메뉴로
                 driver.get(ADMIN_PAGE)
+            elif is_login_url(url) and not clicked:
+                # 크롬이 아이디·비밀번호를 채워 두었으니 버튼만 누른다 (12/17). 한 번만 — 틀리면 계정이 잠긴다
+                time.sleep(2)
+                try:
+                    clicked = press_login(cdp) == "clicked"
+                except Exception as error:
+                    print(f"로그인 버튼을 못 눌렀습니다: {error}")
+                    clicked = True
+                if clicked:
+                    print("로그인 버튼을 눌렀습니다.")
+            elif clicked and is_login_url(url):
+                notice = login_notice(cdp)
+                if notice:
+                    print(f"로그인 화면 안내: {notice}")
             continue
         frames = [f for f in driver.find_elements(By.TAG_NAME, "iframe")
                   if "cafe24data" in (f.get_attribute("src") or "")]
