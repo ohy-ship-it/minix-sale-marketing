@@ -3159,7 +3159,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/16-11';
+var META_MAKE_BUILD = '12/17-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -8735,14 +8735,23 @@ function gfaInspectPush_(payload) {
       if (!id || !to) return;
       var old = before[id];
       var was = old ? String(old[4]) : '';
-      var quietNew = !old && (to === 'PENDING' || to === 'PENDING_IN_OPERATION');
-      if (!first && was !== to && !quietNew) {
+      // 12/17 "GFA 검토중에서 변경된 것만 알림" — 검수중(PENDING · 수정사항 검수중)이던 소재가 다른 상태가 될 때만.
+      // 처음 보는 소재는 적기만. 단, 방금 올려(fresh) 다음 확인 전에 이미 승인 · 반려된 것은 검수중을 거친 것이라 알린다.
+      var pending = function (code) { return code === 'PENDING' || code === 'PENDING_IN_OPERATION'; };
+      var send = old ? (pending(was) && was !== to) : (one.fresh === true && !pending(to));
+      if (!old && send) was = 'PENDING';
+      if (!first && send) {
         changes.push({ campaign: String(one.campaign || ''), group: String(one.adset || ''),
           ad: String(one.name || ''), from: was, to: to });
       }
       before[id] = [id, String(one.campaign || ''), String(one.adset || ''), String(one.name || ''), to, now];
     });
 
+    if (payload.dry) {
+      // 미리보기(12/17 — 테스트 중에는 슬랙에 보내지 말 것): 시트도 슬랙도 건드리지 않고 무엇이 나갈지만 돌려준다
+      return { ok: true, dry: true, changed: changes.length, changes: changes,
+        message: '미리보기 · 소재 ' + list.length + '건 · 보낼 것 ' + changes.length + '건 (안 보냄)' };
+    }
     var cutoff = now.getTime() - BS_INSPECT_KEEP_DAYS * 86400000;
     var keep = Object.keys(before).map(function (id) { return before[id]; })
       .filter(function (row) { return new Date(row[5]).getTime() >= cutoff; });

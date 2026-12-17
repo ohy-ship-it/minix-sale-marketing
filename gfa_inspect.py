@@ -74,6 +74,26 @@ def load_running() -> bool:
         return False
 
 
+FRESH_HOURS = 3
+
+
+def fresh(row: dict) -> bool:
+    """방금(3시간 안) 만든 소재인가. 처음 보는데 이미 승인 · 반려면, 확인 사이에 검수중을 거친 새 소재일 때만 알린다
+    (12/17 — 범위를 넓히자 예전에 승인된 소재 97건이 한꺼번에 나감). 만든 시각을 못 읽으면 알리지 않는다."""
+    stamp_text = (row.get("profile") or {}).get("createdAt") or ""
+    if not stamp_text:
+        for media in row.get("medias") or []:
+            stamp_text = (media or {}).get("createdAt") or ""
+            if stamp_text:
+                break
+    try:
+        from datetime import datetime, timezone
+        made = datetime.fromisoformat(str(stamp_text).replace("Z", "+00:00"))
+        return (datetime.now(timezone.utc) - made).total_seconds() < FRESH_HOURS * 3600
+    except (TypeError, ValueError):
+        return False
+
+
 def creatives(driver, account: str) -> list:
     """켜져 있는 캠페인 아래, 상태가 운영가능 · 시작전 · 학습중 · 학습제한인 광고그룹의 소재와 검수상태.
 
@@ -110,6 +130,7 @@ def creatives(driver, account: str) -> list:
                     "adset": row.get("adSetName") or adset.get("name") or "",
                     "name": row.get("name") or "",
                     "status": status,
+                    "fresh": fresh(row),
                 })
             if not rows or not isinstance(body, dict) or body.get("last", True):
                 break
@@ -117,8 +138,24 @@ def creatives(driver, account: str) -> list:
     return out
 
 
-def push(rows: list) -> dict:
+DRY_BUILD = (12, 17, 1)  # 미리보기(dry)를 아는 서버 판 — 이보다 옛 서버는 dry 를 모르고 슬랙에 보내 버린다
+
+
+def server_build() -> tuple:
+    with urllib.request.urlopen(SHEET_ENDPOINT, timeout=60) as response:
+        build = str(json.loads(response.read().decode("utf-8", "replace") or "{}").get("build") or "")
+    try:
+        day, n = build.split("-")
+        month, date = day.split("/")
+        return (int(month), int(date), int(n))
+    except ValueError:
+        return (0, 0, 0)
+
+
+def push(rows: list, dry: bool = False) -> dict:
     body = {"action": "gfaInspectPush", "key": push_key(), "rows": rows}
+    if dry:
+        body["dry"] = True
     request = urllib.request.Request(
         SHEET_ENDPOINT,
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -131,13 +168,18 @@ def push(rows: list) -> dict:
         raise RuntimeError("구글이 JSON 이 아닌 답을 보냈습니다")
 
 
-def run(force: bool = False, account: str = DEFAULT_ACCOUNT) -> int:
-    if not force and not due():
+def run(force: bool = False, account: str = DEFAULT_ACCOUNT, dry: bool = False) -> int:
+    """dry: 시트도 슬랙도 건드리지 않고 무엇이 나갈지만 보여 준다 (시험용 — 로그 · 시각도 안 남김)."""
+    if dry and server_build() < DRY_BUILD:
+        print("배포된 서버가 미리보기를 모릅니다 (12/17-1 이전) — 슬랙에 나갈 수 있어 멈춥니다. Apps Script 를 배포해 주세요.")
+        return 1
+    if not dry and not force and not due():
         return 0
     if load_running():
         print("성과 적재가 도는 중이라 검수 확인은 다음에 합니다.")
         return 0
-    stamp()
+    if not dry:
+        stamp()
     if not push_key():
         note(LOG, "실패 · 적재 열쇠가 없습니다")
         return 1
@@ -162,7 +204,7 @@ def run(force: bool = False, account: str = DEFAULT_ACCOUNT) -> int:
         note(LOG, "건너뜀 · 볼 소재가 없습니다 (켜진 캠페인에 볼 광고그룹이 없거나 못 읽음)")
         return 1
     try:
-        answer = push(rows)
+        answer = push(rows, dry=dry)
     except Exception as error:
         note(LOG, f"실패 · 시트에 못 넘김 — {error}")
         return 1
@@ -172,6 +214,14 @@ def run(force: bool = False, account: str = DEFAULT_ACCOUNT) -> int:
             why += " (Apps Script 를 새 버전으로 다시 배포해 주세요)"
         note(LOG, f"실패 · 시트가 거절 — {why}")
         return 1
+    if dry:
+        if not answer.get("dry"):
+            print("서버가 미리보기로 답하지 않았습니다 — 확인 필요")
+            return 1
+        for one in answer.get("changes") or []:
+            print(f"  {one.get('campaign')} / {one.get('group')} / {one.get('ad')} : {one.get('from') or '(처음)'} → {one.get('to')}")
+        print(answer.get("message"))
+        return 0
     note(LOG, "성공 · " + str(answer.get("message") or f"소재 {len(rows)}건"))
     print(answer.get("message") or "끝났습니다.")
     return 0
@@ -180,9 +230,10 @@ def run(force: bool = False, account: str = DEFAULT_ACCOUNT) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="GFA 소재 검수상태를 시트에 넘긴다")
     parser.add_argument("--now", action="store_true", help="한 시간이 안 지났어도 지금 한 번")
+    parser.add_argument("--dry", action="store_true", help="미리보기 — 시트 · 슬랙 안 건드리고 나갈 것만 보여 줌")
     parser.add_argument("--account", default=DEFAULT_ACCOUNT, help="광고계정 번호")
     args = parser.parse_args()
-    return run(force=args.now, account=args.account)
+    return run(force=args.now, account=args.account, dry=args.dry)
 
 
 if __name__ == "__main__":
