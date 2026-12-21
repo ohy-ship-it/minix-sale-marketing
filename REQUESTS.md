@@ -3086,3 +3086,4 @@ Apps Script 의 **시간 트리거**로 합니다. 사람이 [구글시트 받�
 - 고친 판도 적재 PC 에서 '등록하지 못했습니다'. 사용자 폴더가 한글(C:\Users\공용)이라 파이썬이 찍은 경로가 깨진 것으로 봄 → py -X utf8 + [Console]::OutputEncoding UTF8 로 맞춤 (cp949·65001 둘 다 한글 경로 그대로 오는 것 확인). _1221.zip 다시 묶음.
 - 그래도 적재 PC 에서 등록 실패. 파이썬 경로 찾기를 버리고, 그 PC 에서 잘 도는 GFA 지켜보기처럼 `cmd.exe /c cafe24_keepalive.bat` (안에서 py) 로 등록하게 바꿈. 새 파일 cafe24_keepalive.bat · 자세한 출력은 cafe24-keepalive-detail.log. _1221.zip 다시 묶음.
 - 원인 확인: 적재 PC PowerShell 이 cafe24_schedule.ps1 의 한글을 깨뜨려 읽어 문법 오류 (85·89줄). cafe24_schedule.bat 이 ps1 을 -File 대신 UTF-8 로 직접 읽어 실행하게 바꿈 (BOM 없는 파일 · '(3)' 들어간 폴더에서 시험). _1221.zip 다시 묶음.
+- 12/21 14:18 적재 PC 에서 다시 등록 완료 · '카페24 로그인 유지' 마지막 실행 결과 0x0 (처음으로 제대로 돎). 남은 확인: 18:30 적재 결과.
