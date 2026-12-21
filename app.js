@@ -143,8 +143,8 @@ if (creativeBoard) {
   };
 
   const weekName = (week) => `${week.year} ${week.month} ${week.week}`;
-  // 요청 건수는 SKU 단위로 센다 (카드 하나에 SKU 2개면 2건, SKU 미지정 카드는 1건)
-  const skuCount = (week) => week.rows.reduce((sum, row) => sum + Math.max(row.sku.length, 1), 0);
+  // 요청 건수는 카드 수로 센다 (12/21 — 예전에는 SKU 단위라 SKU 2개 카드 한 장이 2건으로 보였다)
+  const cardCount = (week) => week.rows.length;
   const shareLink = (week) => `${window.location.origin}${window.location.pathname}#creative-planning/${week.id}`;
   // 카드 한 장으로 가는 링크 — 주차 링크 뒤에 카드 번호를 붙인다 (열면 그 카드가 펼쳐진다)
   const cardLink = (weekId, cardId) => `${window.location.origin}${window.location.pathname}#creative-planning/${weekId}/${cardId}`;
@@ -1496,7 +1496,7 @@ if (creativeBoard) {
             <td><input class="week-input" data-field="year" value="${escapeHtml(week.year)}" placeholder="2026년"></td>
             <td><select class="week-input" data-field="month">${MONTH_CHOICES.map((name) => `<option${name === week.month ? ' selected' : ''}>${name}</option>`).join('')}</select></td>
             <td><select class="week-input" data-field="week">${WEEK_CHOICES.map((name) => `<option${name === week.week ? ' selected' : ''}>${name}</option>`).join('')}</select></td>
-            <td class="week-count">${skuCount(week)}건</td>
+            <td class="week-count">${cardCount(week)}건</td>
             <td class="week-spacer"></td>
             <td colspan="3"><div class="week-edit-actions"><button type="button" class="week-save">저장</button><button type="button" class="week-cancel">취소</button></div></td>
           </tr>` : `
@@ -1506,7 +1506,7 @@ if (creativeBoard) {
             <td class="week-year">${escapeHtml(week.year)}</td>
             <td class="week-month">${escapeHtml(week.month)}</td>
             <td><span class="chip chip-orange">${escapeHtml(week.week)}</span></td>
-            <td class="week-count">${skuCount(week)}건</td>
+            <td class="week-count">${cardCount(week)}건</td>
             <td class="week-spacer"></td>
             <td><button type="button" class="week-edit" aria-label="수정"><i data-lucide="pencil"></i></button></td>
             <td><button type="button" class="week-share" data-link="${escapeHtml(shareLink(week))}"><i data-lucide="link"></i>복사</button></td>
