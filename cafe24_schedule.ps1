@@ -62,7 +62,20 @@ $info = Get-ScheduledTaskInfo -TaskName $TaskName
 # 20분마다 적재용 크롬에 관리자 화면을 잠깐 열었다 닫아 세션을 살려 둔다. pyw 라 창이 뜨지 않는다.
 $keep = Join-Path $folder "cafe24_keepalive.py"
 if (Test-Path $keep) {
-    $keepAction = New-ScheduledTaskAction -Execute "pyw.exe" -Argument "`"$keep`"" -WorkingDirectory $folder
+    # 'pyw.exe' 라고만 쓰면 적재 PC 의 작업 스케줄러가 못 찾아 매번 0x80070002 로 실패했다 (12/21).
+    # 손으로 'py' 가 도는 그 파이썬의 pythonw.exe 를 전체 경로로 적는다 (셀레니움이 깔린 바로 그 파이썬).
+    $pyw = ""
+    try { $pyw = (& py -c "import sys, os; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))" | Select-Object -Last 1).Trim() } catch {}
+    if (-not $pyw -or -not (Test-Path $pyw)) {
+        $found = Get-Command pyw.exe, pythonw.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $pyw = $found.Source }
+    }
+    if (-not $pyw) {
+        "파이썬(pythonw.exe)을 찾지 못해 '$KeepTaskName' 을 등록하지 못했습니다 — 명령창에서 py 가 되는지 확인해 주세요"
+        exit 1
+    }
+    "  로그인 유지에 쓸 파이썬: $pyw"
+    $keepAction = New-ScheduledTaskAction -Execute $pyw -Argument "`"$keep`"" -WorkingDirectory $folder
     $keepTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
         -RepetitionInterval (New-TimeSpan -Minutes $KeepMinutes)
     $keepSettings = New-ScheduledTaskSettingsSet `
