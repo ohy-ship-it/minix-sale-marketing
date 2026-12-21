@@ -64,8 +64,12 @@ $keep = Join-Path $folder "cafe24_keepalive.py"
 if (Test-Path $keep) {
     # 'pyw.exe' 라고만 쓰면 적재 PC 의 작업 스케줄러가 못 찾아 매번 0x80070002 로 실패했다 (12/21).
     # 손으로 'py' 가 도는 그 파이썬의 pythonw.exe 를 전체 경로로 적는다 (셀레니움이 깔린 바로 그 파이썬).
+    # 사용자 폴더가 한글(C:\Users\공용)이면 파이썬이 찍은 경로가 깨져 못 찾았다 (12/21) — 양쪽을 UTF-8 로 맞춘다
     $pyw = ""
-    try { $pyw = (& py -c "import sys, os; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))" | Select-Object -Last 1).Trim() } catch {}
+    try {
+        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+        $pyw = (& py -X utf8 -c "import sys, os; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))" | Select-Object -Last 1).Trim()
+    } catch {}
     if (-not $pyw -or -not (Test-Path $pyw)) {
         $found = Get-Command pyw.exe, pythonw.exe -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($found) { $pyw = $found.Source }
