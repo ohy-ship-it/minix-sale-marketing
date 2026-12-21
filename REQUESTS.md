@@ -3084,3 +3084,4 @@ Apps Script 의 **시간 트리거**로 합니다. 사람이 [구글시트 받�
 - `cafe24_schedule.ps1`: 등록할 때 `py` 가 쓰는 파이썬 옆의 `pythonw.exe` 를 전체 경로로 적도록 바꿈. 못 찾으면 pyw/pythonw 를 PATH 에서 찾고, 그래도 없으면 등록을 멈추고 알림.
 - 적재 PC 로 옮길 묶음: `카페24적재도구_1221.zip`. 앞 판과 달라진 파일은 `cafe24_schedule.ps1` 뿐.
 - 고친 판도 적재 PC 에서 '등록하지 못했습니다'. 사용자 폴더가 한글(C:\Users\공용)이라 파이썬이 찍은 경로가 깨진 것으로 봄 → py -X utf8 + [Console]::OutputEncoding UTF8 로 맞춤 (cp949·65001 둘 다 한글 경로 그대로 오는 것 확인). _1221.zip 다시 묶음.
+- 그래도 적재 PC 에서 등록 실패. 파이썬 경로 찾기를 버리고, 그 PC 에서 잘 도는 GFA 지켜보기처럼 `cmd.exe /c cafe24_keepalive.bat` (안에서 py) 로 등록하게 바꿈. 새 파일 cafe24_keepalive.bat · 자세한 출력은 cafe24-keepalive-detail.log. _1221.zip 다시 묶음.
