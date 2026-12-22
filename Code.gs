@@ -302,6 +302,10 @@ function onOpen() {
       .addItem('지금 한 번 확인', 'bsInspectCheck')
       .addItem('1시간마다 켜기', 'bsInspectInstall')
       .addItem('끄기', 'bsInspectRemove'))
+    .addSubMenu(SpreadsheetApp.getUi().createMenu('카카오모먼트 반려 알림')
+      .addItem('지금 한 번 확인', 'kakaoInspectCheck')
+      .addItem('1시간마다 켜기', 'kakaoInspectInstall')
+      .addItem('끄기', 'kakaoInspectRemove'))
     .addSubMenu(SpreadsheetApp.getUi().createMenu('메타 일일성과 슬랙')
       .addItem('지금 한 번 보내기', 'metaDailySend')
       .addItem('매일 아침 켜기', 'metaDailyInstall')
@@ -2666,6 +2670,8 @@ function handleAction_(payload) {
     if (payload.action === 'naverJobDone') return naverJobDone_(payload);
     // GFA 소재 검수상태 — PC(gfa_inspect.py)가 한 시간마다 넘기면 지난번과 비교해 슬랙으로
     if (payload.action === 'gfaInspectPush') return gfaInspectPush_(payload);
+    // 카카오 반려 알림 미리보기 — 웹에서는 dry 만 (시트 · 슬랙 안 건드림). 실제 확인은 트리거가 한다.
+    if (payload.action === 'kakaoInspectDry') return kakaoInspectCore_(true);
     // 네이버 검색광고(브랜드검색) — GFA 와 달리 공개 API 가 있어 여기서 바로 부른다
     if (payload.action === 'naverSaAccounts') return { ok: true, accounts: naverSaAccounts_() };
     if (payload.action === 'naverSaReport') return naverSaReport_(payload);
@@ -3160,7 +3166,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/22-2';
+var META_MAKE_BUILD = '12/22-3';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -8781,6 +8787,214 @@ function gfaInspectPush_(payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ── 카카오모먼트 소재 반려 알림 (슬랙) ─────────────────────────────
+// 12/22 "카카오모먼트도 GFA처럼 반려일때만 알림" — 카카오는 공개 API 가 있어 PC 없이 여기서 한 시간마다 읽는다.
+// 켜진 캠페인 · 켜진 광고그룹의 켜진 소재 단건(/creatives/{id})에서 심사상태(reviewStatus)를 보고,
+// 반려가 아니던 소재가 반려(REJECTED · MODIFICATION_REJECTED)가 됐을 때만 GFA 와 같은 채널로 보낸다.
+// 지난번 상태는 「카카오검수」 탭에 둔다 (열은 브랜드검색 · GFA 와 같다).
+var KAKAO_INSPECT_FN = 'kakaoInspectRun';
+var KAKAO_INSPECT_SHEET = '카카오검수';
+var KAKAO_INSPECT_FRESH_DAYS = 3;   // 처음 보는 소재라도 이 안에 만든 것이 반려면 알린다
+var KAKAO_INSPECT_LABEL = {
+  WAITING: ':hourglass_flowing_sand: 심사중',
+  APPROVED: ':white_check_mark: 승인',
+  REJECTED: ':no_entry: 심사보류(반려)',
+  MODIFICATION_WAITING: ':hourglass_flowing_sand: 승인 (수정사항 심사중)',
+  MODIFICATION_REJECTED: ':warning: 승인 (수정사항 심사보류)',
+  UNAPPROVED: ':no_entry: 미승인'
+};
+
+function kakaoInspectLabel_(code) {
+  return KAKAO_INSPECT_LABEL[code] || code || '(없음)';
+}
+
+function kakaoInspectRejected_(code) {
+  return code === 'REJECTED' || code === 'MODIFICATION_REJECTED' || code === 'UNAPPROVED';
+}
+
+// 반려 사유는 문자열 배열이거나 {title, description} 배열로 온다 — 어느 쪽이든 한 줄로
+function kakaoInspectReason_(reason) {
+  var list = Array.isArray(reason) ? reason : (reason ? [reason] : []);
+  return list.map(function (one) {
+    if (one && typeof one === 'object') {
+      return [one.title, one.description || one.reason || one.message].filter(Boolean).join(' — ');
+    }
+    return String(one || '');
+  }).filter(Boolean).join(' / ').slice(0, 300);
+}
+
+/* 켜진 캠페인 → 켜진 광고그룹 → 켜진 소재의 심사상태를 모은다. (메시지 · 비즈보드 · 디스플레이 다)
+   돌려주는 줄: { id, campaign, group, name, status, reason, created } */
+function kakaoInspectRead_() {
+  var rows = [];
+  kakaoAccounts_().forEach(function (acc) {
+    if (acc.disabled) return;
+    var tree = kakaoTree_({ account: acc.id });
+    var groups = [];
+    tree.campaigns.forEach(function (camp) {
+      if (camp.config !== 'ON') return;
+      camp.groups.forEach(function (group) {
+        if (group.config === 'ON') groups.push({ campaign: camp.name, id: group.id, name: group.name });
+      });
+    });
+    var only = {};
+    var lists = kakaoManySure_(groups.map(function (group) {
+      only['l' + group.id] = true;
+      return { key: 'l' + group.id, path: '/creatives', params: { adGroupId: group.id, config: 'ON' } };
+    }), acc.id, only);
+    var made = [];
+    groups.forEach(function (group) {
+      kakaoList_(lists['l' + group.id]).forEach(function (one) {
+        if (one.config && one.config !== 'ON') return;
+        made.push({ id: String(one.id), group: group, list: one });
+      });
+    });
+    var want = {};
+    var details = kakaoManySure_(made.map(function (one) {
+      want['d' + one.id] = true;
+      return { key: 'd' + one.id, path: '/creatives/' + one.id };
+    }), acc.id, want);
+    made.forEach(function (one) {
+      var detail = details['d' + one.id];
+      if (!detail) return;   // 못 읽은 소재는 이번엔 건너뛴다 (탭의 지난 상태는 그대로 둔다)
+      var status = String(detail.reviewStatus || '');
+      if (!status && detail.creativeStatus === 'UNAPPROVED') status = 'UNAPPROVED';
+      if (!status) return;   // 심사상태가 없는 소재는 볼 것이 없다
+      rows.push({ id: one.id, campaign: one.group.campaign, group: one.group.name,
+        name: String(detail.name || one.list.name || one.id), status: status,
+        reason: kakaoInspectReason_(detail.rejectedReason), created: detail.createdDate || '' });
+    });
+  });
+  return rows;
+}
+
+/* 트리거가 부른다. 규칙은 GFA(gfaInspectPush_)와 같다:
+   처음(탭이 비었을 때)은 지금 상태만 적고 보내지 않는다. 반려가 아니던 것이 반려로 바뀔 때만 보낸다.
+   처음 보는 소재는 적기만 하되, 최근 3일 안에 만든 소재가 이미 반려면 알린다.
+   dry 면(테스트 — 12/17 테스트 중에는 슬랙에 보내지 말 것) 시트도 슬랙도 건드리지 않고 보낼 것만 돌려준다. */
+function kakaoInspectCore_(dry) {
+  var hook = cleanToken_(PropertiesService.getScriptProperties().getProperty('SLACK_WEBHOOK_BS_INSPECT'));
+  if (!dry && !/^https:\/\/hooks\.slack\.com\//.test(hook)) {
+    throw new Error('SLACK_WEBHOOK_BS_INSPECT 스크립트 속성이 없거나 슬랙 웹훅 주소가 아닙니다.');
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return { ok: false, error: '다른 저장이 30초 넘게 잠금을 잡고 있어 이번 확인은 건너뜁니다.' };
+  try {
+    var list = kakaoInspectRead_();
+    var book = SpreadsheetApp.openById(SHEET_ID);
+    var sheet = book.getSheetByName(KAKAO_INSPECT_SHEET);
+    var width = BS_INSPECT_HEADERS.length;
+    var rows = sheet && sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues() : [];
+    var first = !rows.length;
+    var before = {};
+    rows.forEach(function (row) { before[String(row[0])] = row; });
+
+    var now = new Date();
+    var freshFrom = now.getTime() - KAKAO_INSPECT_FRESH_DAYS * 86400000;
+    var changes = [];
+    var rejectedNow = 0;
+    list.forEach(function (one) {
+      var old = before[one.id];
+      var was = old ? String(old[4]) : '';
+      var to = one.status;
+      if (kakaoInspectRejected_(to)) rejectedNow += 1;
+      var fresh = !old && new Date(one.created).getTime() >= freshFrom;
+      var send = kakaoInspectRejected_(to) && (old ? !kakaoInspectRejected_(was) : fresh);
+      if (!old && send) was = 'WAITING';
+      if (!first && send) {
+        changes.push({ campaign: one.campaign, group: one.group, ad: one.name, from: was, to: to, reason: one.reason });
+      }
+      before[one.id] = [one.id, one.campaign, one.group, one.name, to, now];
+    });
+
+    if (dry) {
+      return { ok: true, dry: true, total: list.length, rejectedNow: rejectedNow, first: first,
+        changed: changes.length, changes: changes,
+        message: '미리보기 · 소재 ' + list.length + '건 (지금 반려 ' + rejectedNow + '건) · 보낼 것 '
+          + changes.length + '건' + (first ? ' · 탭이 비어 처음 실행은 적기만 함' : '') + ' (안 보냄)' };
+    }
+    if (!list.length) return { ok: false, error: '켜진 카카오 소재를 하나도 못 읽었습니다' };
+
+    if (!sheet) {
+      sheet = book.insertSheet(KAKAO_INSPECT_SHEET, book.getNumSheets());
+      sheet.getRange(1, 1, 1, width).setValues([BS_INSPECT_HEADERS]).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+    }
+    var cutoff = now.getTime() - BS_INSPECT_KEEP_DAYS * 86400000;
+    var keep = Object.keys(before).map(function (id) { return before[id]; })
+      .filter(function (row) { return new Date(row[5]).getTime() >= cutoff; });
+    if (rows.length) sheet.getRange(2, 1, rows.length, width).clearContent();
+    if (keep.length) sheet.getRange(2, 1, keep.length, width).setValues(keep);
+
+    if (changes.length) {
+      var text = ':no_entry: *카카오모먼트 소재 반려*\n' + changes.map(function (one) {
+        return '캠페인명 : ' + one.campaign + '\n- 광고그룹명 : ' + one.group
+          + '\n- 소재명 : ' + one.ad + '  |  검수결과 : '
+          + kakaoInspectLabel_(one.from) + ' → ' + kakaoInspectLabel_(one.to)
+          + (one.reason ? '\n- 사유 : ' + one.reason : '');
+      }).join('\n\n');
+      var response = UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json',
+        payload: JSON.stringify({ text: text }), muteHttpExceptions: true });
+      if (response.getResponseCode() >= 400) {
+        throw new Error('슬랙 웹훅 (HTTP ' + response.getResponseCode() + '): ' + response.getContentText());
+      }
+    }
+    var message = first ? '처음이라 지금 상태 ' + list.length + '건만 적었습니다 (알림 없음).'
+      : '카카오 소재 ' + list.length + '건 확인 · 반려된 것 ' + changes.length + '건' + (changes.length ? ' 보냄' : '');
+    return { ok: true, message: message, changed: changes.length };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function kakaoInspectRun(event) {
+  var result = kakaoInspectCore_(false);
+  var message = result.ok ? result.message : result.error;
+  Logger.log(message + (event ? ' (트리거)' : ''));
+  if (!result.ok && event) throw new Error(message);   // 트리거 실패 메일이 오게
+  return message;
+}
+
+function kakaoInspectInstall() {
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (trigger) {
+      if (trigger.getHandlerFunction() === KAKAO_INSPECT_FN) ScriptApp.deleteTrigger(trigger);
+    });
+    ScriptApp.newTrigger(KAKAO_INSPECT_FN).timeBased().everyHours(1).create();
+  } catch (error) {
+    return bsInspectAlert_('트리거를 걸지 못했습니다.' + BR2 + String((error && error.message) || error) + BR2
+      + 'Apps Script 왼쪽 ⏰ 트리거 → 트리거 추가 에서 손으로 걸어 주세요.' + BR1
+      + '  실행할 함수 : ' + KAKAO_INSPECT_FN + BR1
+      + '  이벤트 소스 : 시간 기반' + BR1
+      + '  트리거 유형 : 시간 단위 타이머 · 1시간마다');
+  }
+  var first;
+  try { first = kakaoInspectRun(); } catch (error) { first = String((error && error.message) || error); }
+  return bsInspectAlert_('카카오모먼트 반려 알림을 켰습니다.' + BR2
+    + '한 시간마다 소재 심사상태를 확인해, 반려된 소재만 슬랙으로 보냅니다.' + BR2 + first);
+}
+
+function kakaoInspectCheck() {
+  try {
+    return bsInspectAlert_(kakaoInspectRun());
+  } catch (error) {
+    return bsInspectAlert_(String((error && error.message) || error));
+  }
+}
+
+function kakaoInspectRemove() {
+  var gone = 0;
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (trigger) {
+      if (trigger.getHandlerFunction() === KAKAO_INSPECT_FN) { ScriptApp.deleteTrigger(trigger); gone += 1; }
+    });
+  } catch (error) {
+    return bsInspectAlert_('트리거를 지우지 못했습니다. Apps Script 의 ⏰ 트리거 화면에서 '
+      + KAKAO_INSPECT_FN + ' 을 직접 지워 주세요.' + BR2 + budgetDailyHelp_(error));
+  }
+  return bsInspectAlert_(gone ? '카카오모먼트 반려 알림을 껐습니다.' : '켜져 있는 카카오 반려 알림이 없습니다.');
 }
 
 function bsInspectClear_() {
