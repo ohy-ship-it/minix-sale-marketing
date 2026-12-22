@@ -2392,3 +2392,6 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .ljm-top{margin:0 0 14px;padding:0 2px}
 .ljm-table .ljm-c-meta,.tool-table .ljm-c-meta{color:#2563eb}
 .ljm-table .ljm-c-cafe,.tool-table .ljm-c-cafe{color:#ea580c}
+/* GIF(메타가 mp4 로 바꾼 것)를 그림 칸에서 반복 재생 */
+.tr-cut video.cut-motion{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;background:#f4f3ef}
+.creative-shot video.cut-motion{width:100%;height:100%;object-fit:contain;display:block;background:#f0efeb}

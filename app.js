@@ -23220,3 +23220,32 @@ if (document.querySelector('#personal-ksy')) secretTrackView(document.querySelec
   key: 'ksy', who: '김서영', title: '시프트 비밀특가', campaignWord: '시프트', adsetWords: '비밀특가, secret',
     product: 'P0000BID', oldProducts: ['P0000BHI'], kpi: true,
   note: '메타 비밀특가 광고세트와 카페24 애널리틱스(30일 기여)를 일별 · 주간 · 월별로 나란히 봅니다.' });
+
+/* 소재 미리보기 — 메타는 GIF 를 올리면 **영상(mp4)** 으로 바꿔 두는데, 동영상 번호가 안 붙어 와서
+   그 mp4 주소가 그림 칸에 들어간다 → 깨진 그림 아이콘 (12/22).
+   그림이 깨지면 같은 주소를 소리 없는 반복 영상으로 한 번 더 틀어 GIF 처럼 보이게 한다.
+   그래도 안 되면 '미리보기 없음' 으로 바꾼다. (error 는 거품이 안 올라와 capture 로 잡는다) */
+document.addEventListener('error', (event) => {
+  const shot = event.target;
+  if (!shot || !shot.closest || !shot.closest('.tr-cut, .creative-shot')) return;
+  if (shot.tagName === 'IMG' && !shot.dataset.triedVideo) {
+    const clip = document.createElement('video');
+    clip.src = shot.currentSrc || shot.src;
+    clip.muted = true;
+    clip.autoplay = true;
+    clip.loop = true;
+    clip.playsInline = true;
+    clip.setAttribute('playsinline', '');
+    clip.preload = 'metadata';
+    clip.className = 'cut-motion';
+    clip.dataset.triedVideo = '1';
+    shot.replaceWith(clip);
+    return;
+  }
+  if (shot.tagName === 'VIDEO' && shot.dataset.triedVideo) {
+    const none = document.createElement('span');
+    none.className = shot.closest('.creative-shot') ? 'creative-none' : 'tr-cut-none';
+    none.textContent = '미리보기 없음';
+    shot.replaceWith(none);
+  }
+}, true);
