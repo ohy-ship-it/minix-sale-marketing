@@ -3160,7 +3160,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/22-1';
+var META_MAKE_BUILD = '12/22-2';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -8687,7 +8687,7 @@ function bsInspectRun(event) {
 // ── GFA 검수상태 알림 (슬랙) ───────────────────────────────────────
 // GFA 는 공개 API 가 없어 Apps Script 가 직접 못 읽는다. 상시 켜 둔 PC 의 gfa_inspect.py 가
 // 띄워 둔 크롬으로 소재 목록을 읽어 한 시간마다 넘기면, 여기서 「GFA검수」 탭과 비교해
-// 바뀐 것만 브랜드검색과 같은 채널(SLACK_WEBHOOK_BS_INSPECT)로 보낸다.
+// 반려가 된 것만(12/22) 브랜드검색과 같은 채널(SLACK_WEBHOOK_BS_INSPECT)로 보낸다.
 var GFA_INSPECT_SHEET = 'GFA검수';
 var GFA_INSPECT_LABEL = {
   PENDING: ':hourglass_flowing_sand: 검수중',
@@ -8738,8 +8738,10 @@ function gfaInspectPush_(payload) {
       var was = old ? String(old[4]) : '';
       // 12/17 "GFA 검토중에서 변경된 것만 알림" — 검수중(PENDING · 수정사항 검수중)이던 소재가 다른 상태가 될 때만.
       // 처음 보는 소재는 적기만. 단, 방금 올려(fresh) 다음 확인 전에 이미 승인 · 반려된 것은 검수중을 거친 것이라 알린다.
-      var pending = function (code) { return code === 'PENDING' || code === 'PENDING_IN_OPERATION'; };
-      var send = old ? (pending(was) && was !== to) : (one.fresh === true && !pending(to));
+      // 12/22 "소재알림 GFA 반려일때만 보내줘" — 반려(REJECT) · 수정사항 반려(REJECT_IN_OPERATION)가 됐을 때만 보낸다.
+      // 한 시간마다 보므로 검수중을 못 보고 지나칠 수 있어, 검수중을 거쳤는지는 따지지 않고 '반려가 아니던 것이 반려로' 만 본다.
+      var rejected = function (code) { return code === 'REJECT' || code === 'REJECT_IN_OPERATION'; };
+      var send = rejected(to) && (old ? !rejected(was) : one.fresh === true);
       if (!old && send) was = 'PENDING';
       if (!first && send) {
         changes.push({ campaign: String(one.campaign || ''), group: String(one.adset || ''),
@@ -8760,7 +8762,7 @@ function gfaInspectPush_(payload) {
     if (keep.length) sheet.getRange(2, 1, keep.length, width).setValues(keep);
 
     if (changes.length) {
-      var text = ':bell: *GFA 검수상태 변경*\n' + changes.map(function (one) {
+      var text = ':no_entry: *GFA 소재 반려*\n' + changes.map(function (one) {
         var result = one.from ? gfaInspectLabel_(one.from) + ' → ' + gfaInspectLabel_(one.to)
           : gfaInspectLabel_(one.to);
         return '캠페인명 : ' + one.campaign + '\n- 광고그룹명 : ' + one.group
