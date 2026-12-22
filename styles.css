@@ -2395,3 +2395,10 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 /* GIF(메타가 mp4 로 바꾼 것)를 그림 칸에서 반복 재생 */
 .tr-cut video.cut-motion{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;background:#f4f3ef}
 .creative-shot video.cut-motion{width:100%;height:100%;object-fit:contain;display:block;background:#f0efeb}
+/* 주간미팅 목록 들여쓰기 (Tab · Shift+Tab) — 노션처럼 단마다 ● ○ ■ 로 바뀐다 */
+.wk-live li[data-depth],.wk-read li[data-depth]{margin-left:calc(var(--wk-depth,1) * 22px)}
+.wk-live li[data-depth="1"],.wk-read li[data-depth="1"]{--wk-depth:1;list-style-type:circle}
+.wk-live li[data-depth="2"],.wk-read li[data-depth="2"]{--wk-depth:2;list-style-type:square}
+.wk-live li[data-depth="3"],.wk-read li[data-depth="3"]{--wk-depth:3;list-style-type:disc}
+.wk-live li[data-depth="4"],.wk-read li[data-depth="4"]{--wk-depth:4;list-style-type:circle}
+.wk-live li.wk-box[data-depth],.wk-read li.wk-box[data-depth]{list-style:none}

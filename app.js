@@ -4979,6 +4979,10 @@ if (weeklyWrite) {
     const start = () => { if (!open) { out.push('<ul>'); open = true; } };
     for (let at = 0; at < lines.length; at += 1) {
       const one = lines[at].trim();
+      // 들여쓰기(노션처럼 Tab) — 줄 앞 빈칸 두 개가 한 단. 목록 줄에만 쓴다.
+      const lead = (/^[ 	]*/.exec(lines[at])[0] || '').replace(/	/g, '  ').length;
+      const depth = Math.min(4, Math.floor(lead / 2));
+      const deep = depth ? ` data-depth="${depth}"` : '';
 
       // 표 — 이어지는 | 줄을 한 덩어리로 묶는다
       if (one.length > 1 && one.charAt(0) === '|') {
@@ -5025,14 +5029,14 @@ if (weeklyWrite) {
         start();
         const on = /[xX]/.test(box[1]);
         out.push(edit
-          ? `<li class="wk-box${on ? ' is-on' : ''}"><input type="checkbox" contenteditable="false"${on ? ' checked' : ''}><span>${marks(box[2])}</span></li>`
-          : `<li class="wk-box${on ? ' is-on' : ''}">${marks(box[2])}</li>`);
+          ? `<li class="wk-box${on ? ' is-on' : ''}"${deep}><input type="checkbox" contenteditable="false"${on ? ' checked' : ''}><span>${marks(box[2])}</span></li>`
+          : `<li class="wk-box${on ? ' is-on' : ''}"${deep}>${marks(box[2])}</li>`);
         continue;
       }
       // 목록 — 뒤에 글이 없어도(서식이 넣어 주는 '- ' 한 줄) 빈 목록으로 둔다.
       // 전에는 이 줄이 글자 '-' 로 보였다.
       const dot = /^[-*](?:\s+(.*))?$/.exec(one);
-      if (dot) { start(); out.push(`<li>${marks((dot[1] || '').trim())}</li>`); continue; }
+      if (dot) { start(); out.push(`<li${deep}>${marks((dot[1] || '').trim())}</li>`); continue; }
       // 빈 줄 — 편집 칸에서는 빈 덩어리로 남겨 둔다 (담을 때 빈 줄이 그대로 지켜지게)
       if (!one) { shut(); if (edit) out.push('<p><br></p>'); continue; }
       shut();
@@ -5074,7 +5078,8 @@ if (weeklyWrite) {
         [...node.children].forEach((item) => {
           const tick = item.querySelector('input[type="checkbox"]');
           const text = inline(item).trim();
-          out.push(tick ? `- [${tick.checked ? 'x' : ' '}] ${text}` : `- ${text}`);
+          const pad = '  '.repeat(Math.min(4, Number(item.dataset.depth) || 0));
+          out.push(pad + (tick ? `- [${tick.checked ? 'x' : ' '}] ${text}` : `- ${text}`));
         });
         return;
       }
@@ -5377,6 +5382,41 @@ if (weeklyWrite) {
       return;
     }
 
+    // 목록 들여쓰기 — 노션처럼 Tab 은 한 단 안으로, Shift+Tab 은 한 단 밖으로.
+    // 바로 위 항목보다 두 단 이상 깊어지지는 않는다 (부모 없는 들여쓰기가 안 생기게).
+    const depthOf = (li) => Math.min(4, Number((li && li.dataset && li.dataset.depth) || 0));
+    const setDepth = (li, depth) => {
+      if (depth > 0) li.dataset.depth = String(depth); else delete li.dataset.depth;
+      keepLive();
+    };
+    const caretAtStart = (line) => {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return false;
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      range.setEnd(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
+      return !range.toString().length;
+    };
+    if (event.key === 'Tab' && !(caretNode(root) || event.target).closest('td, th')) {
+      const line = caretLine(root);
+      if (!line || line.nodeName !== 'LI') return;
+      event.preventDefault();
+      const now = depthOf(line);
+      if (event.shiftKey) { if (now) setDepth(line, now - 1); return; }
+      const above = line.previousElementSibling;
+      if (!above || above.nodeName !== 'LI') return;     // 첫 항목은 들어갈 자리가 없다
+      setDepth(line, Math.min(now + 1, depthOf(above) + 1, 4));
+      return;
+    }
+    if (event.key === 'Backspace' && !event.isComposing) {   // 들여쓴 항목 맨 앞 지우기 = 한 단 밖으로
+      const line = caretLine(root);
+      if (line && line.nodeName === 'LI' && depthOf(line) && caretAtStart(line)) {
+        event.preventDefault();
+        setDepth(line, depthOf(line) - 1);
+        return;
+      }
+    }
+
     if (event.key === 'Tab') {                  // 표 안에서 다음 칸으로 (끝 칸이면 줄을 하나 더)
       const cell = (caretNode(root) || event.target).closest('td, th');
       if (!cell) return;
@@ -5404,6 +5444,11 @@ if (weeklyWrite) {
       if (!line) return;
       const bare = !line.textContent.trim();
       if (line.nodeName === 'LI') {
+        if (bare && depthOf(line)) {            // 들여쓴 빈 항목에서 엔터 = 한 단 밖으로 (노션처럼)
+          event.preventDefault();
+          setDepth(line, depthOf(line) - 1);
+          return;
+        }
         if (bare) {                             // 빈 항목에서 엔터 = 목록 빠져나오기
           const list = line.parentNode;
           event.preventDefault();
@@ -5418,6 +5463,7 @@ if (weeklyWrite) {
         if (line.classList.contains('wk-box')) { // 체크칸은 체크칸으로 이어 준다
           event.preventDefault();
           const item = boxLine('', false);
+          if (depthOf(line)) item.dataset.depth = String(depthOf(line));
           line.parentNode.insertBefore(item, line.nextSibling);
           putCaret(item.querySelector('span'), false);
           keepLive();
