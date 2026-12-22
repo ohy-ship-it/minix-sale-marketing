@@ -18548,9 +18548,37 @@ if (budgetPlanView) {
     const category = CATEGORIES.find((one) => nameKey(one) === want);
     return category ? { category: category, sku: '' } : null;
   };
+  // 목록에 없는 SKU(손으로 적은 것)는 넣을 때 정한 카테고리를 쓴다. 그것도 없으면 '기타'.
   const categoryOf = (sku) => {
     const found = SKU_TREE.find(([, list]) => list.indexOf(sku) >= 0);
-    return found ? found[0] : CATEGORIES[0];
+    if (found) return found[0];
+    const mine = plan && plan.skus.find((one) => one.name === sku);
+    return (mine && mine.category) || '기타';
+  };
+  // 고정 목록 + 이 달에 손으로 적어 넣은 SKU 를 카테고리별로 묶은 판
+  const skuTree = () => {
+    const tree = SKU_TREE.map(([name, list]) => [name, list.slice()]);
+    (plan ? plan.skus : []).forEach((one) => {
+      if (ALL_SKUS.indexOf(one.name) >= 0) return;
+      const cat = categoryOf(one.name);
+      let spot = tree.find(([name]) => name === cat);
+      if (!spot) { spot = [cat, []]; tree.push(spot); }
+      if (spot[1].indexOf(one.name) < 0) spot[1].push(one.name);
+    });
+    return tree;
+  };
+  const allCategories = () => skuTree().map(([name]) => name);
+  // 손으로 적은 SKU 는 다음 달에도 고를 수 있게 기억한다
+  const SKU_ITEM_KEY = 'minix-budget-sku-items';
+  const skuItemList = () => {
+    try { return JSON.parse(localStorage.getItem(SKU_ITEM_KEY) || '[]').filter((one) => one && one.name); }
+    catch (err) { return []; }
+  };
+  const skuItemRemember = (name, category) => {
+    if (!name || ALL_SKUS.indexOf(name) >= 0) return;
+    const list = skuItemList().filter((one) => one.name !== name);
+    list.unshift({ name, category });
+    try { localStorage.setItem(SKU_ITEM_KEY, JSON.stringify(list.slice(0, 50))); } catch (err) { /* 못 남겨도 된다 */ }
   };
 
   /* 고정비 — 프로모션과 상관없이 달마다 나가는 돈이다 (검색광고 정액 · 솔루션 이용료 같은 것).
@@ -18858,7 +18886,7 @@ if (budgetPlanView) {
   const plannedAll = () => plan.skus.reduce((sum, one) => sum + skuSum(one.name).planned, 0);
 
   // SKU 가 어느 카테고리인지는 위 표에서 정한다 (담아 둔 값은 옛 데이터를 위해 남겨 둔다)
-  const catOf = (sku) => categoryOf(sku.name) || sku.category || CATEGORIES[0];
+  const catOf = (sku) => categoryOf(sku.name);
 
   const categorySum = (name) => {
     const mine = plan.skus.filter((one) => catOf(one) === name);
@@ -19003,7 +19031,7 @@ if (budgetPlanView) {
   };
 
   // ③ 카테고리별 — 적는 칸이 없다. ④ 의 SKU 를 묶은 합이다.
-  const categoryCards = () => `<div class="bg-grid">${CATEGORIES.map((name) => {
+  const categoryCards = () => `<div class="bg-grid">${allCategories().map((name) => {
     const one = categorySum(name);
     const left = one.used === null ? null : one.budget - one.used;
     return `<div class="tool-card bg-card">
@@ -19765,20 +19793,26 @@ if (budgetPlanView) {
     const left = SKU_TREE
       .map(([name, list]) => [name, list.filter((one) => !skuOf(one))])
       .filter(([, list]) => list.length);
-    const many = left.reduce((sum, [, list]) => sum + list.length, 0);
+    const typed = skuItemList().filter((one) => !skuOf(one.name));
+    const cats = allCategories().concat(skuItemList().map((one) => one.category))
+      .filter((one, at, all) => one && all.indexOf(one) === at);
     return `<div class="tool-card bg-pick">
       <div class="bg-pick-add">
         <label class="bg-check" title="켜면 이 표에만 브검비를 얹어 봅니다. 어떤 합계에도 안 들어갑니다.">
           <input type="checkbox" data-bg="withBrand"${withBrand ? ' checked' : ''}>브검비 얹어 보기</label>
         <small class="bg-both-note">브랜드검색비는 <b>고정비에 이미 들어 있어</b> 어떤 합계에도 안 더합니다.
           ${withBrand ? '지금은 참고로 <b>얹어</b> 보고 있습니다.' : '켜면 이 표에만 참고로 얹어 보입니다.'}</small>
-        ${editing ? `<label class="bg-cat"><b>상세 SKU</b>
-          <select data-bg="addSku"${many ? '' : ' disabled'}>
-            <option value="" selected>${many ? '넣을 SKU 를 고르세요' : '고를 SKU 를 다 넣었습니다'}</option>
-            ${left.map(([name, list]) => `<optgroup label="${escape(name)}">${list
-    .map((one) => `<option>${escape(one)}</option>`).join('')}</optgroup>`).join('')}
-          </select></label>
-        <small>여기서 고른 SKU 만 이 달 예산에 들어갑니다. 카테고리와 상관없이 한 판에 폅니다.
+        ${editing ? `<label class="bg-cat" title="목록에 없는 SKU 를 적을 때만 씁니다. 비우면 '기타' 로 묶습니다."><b>카테고리</b>
+          <input type="text" class="bg-item" data-bg="addSkuCat" list="bg-sku-cats" value=""
+            placeholder="새 SKU 면 먼저 (비우면 기타)"></label>
+        <datalist id="bg-sku-cats">${cats.map((one) => `<option value="${escape(one)}"></option>`).join('')}</datalist>
+        <label class="bg-cat"><b>상세 SKU</b>
+          <input type="text" class="bg-item" data-bg="addSku" list="bg-sku-items" value=""
+            placeholder="고르거나 적고 Enter"></label>
+        <datalist id="bg-sku-items">${left.map(([name, list]) => list
+    .map((one) => `<option value="${escape(one)}">${escape(name)}</option>`).join('')).join('')}${typed
+    .map((one) => `<option value="${escape(one.name)}">${escape(one.category || '기타')}</option>`).join('')}</datalist>
+        <small>목록에서 고르거나 <b>직접 적어</b> 넣을 수 있습니다. 넣은 SKU 만 이 달 예산에 들어갑니다.
           보이는 차례는 판 이름 옆의 <b>∧ ∨</b> 로 바꿉니다.</small>`
     : `<small>넣어 둔 SKU 를 카테고리 구분 없이 한 판에 폅니다. 값을 고치려면 위 <b>수정하기</b> 를 누르시면 됩니다.</small>`}
       </div>
@@ -19802,9 +19836,10 @@ if (budgetPlanView) {
       ${list.map((one) => `<option${one === value ? ' selected' : ''}>${escape(one)}</option>`).join('')}
     </select>`;
     // 카테고리를 고르면 그 안의 SKU 만 고르게 한다 (안 골랐으면 전부)
+    const tree = skuTree();
     const skus = row.category
-      ? (SKU_TREE.find(([name]) => name === row.category) || ['', []])[1]
-      : SKU_TREE.reduce((all, [, list]) => all.concat(list), []);
+      ? (tree.find(([name]) => name === row.category) || ['', []])[1]
+      : tree.reduce((all, [, list]) => all.concat(list), []);
 
     if (!editing) {
       return `<tr>
@@ -19821,7 +19856,7 @@ if (budgetPlanView) {
     return `<tr data-line="${id}">
       <td class="bg-grip"><span draggable="true" data-bg="grip" data-row="${id}"
         title="끌어서 차례를 바꿉니다"><i data-lucide="grip-vertical"></i></span></td>
-      <td>${pick('fixedCat', CATEGORIES, row.category, '공통')}</td>
+      <td>${pick('fixedCat', allCategories(), row.category, '공통')}</td>
       <td>${pick('fixedSku', skus, row.sku, '공통')}</td>
       <td><input type="text" class="bg-item" data-bg="fixedItem" data-kind="${kind}" data-row="${id}"
         list="${costKind(kind).listId}" value="${escape(row.item || '')}" placeholder="고르거나 적기"></td>
@@ -20754,10 +20789,18 @@ if (budgetPlanView) {
     }
     if (what === 'month') { month = hit.value; load(); return; }
     if (what === 'withBrand') { withBrand = hit.checked; render(); return; }
+    if (what === 'addSkuCat') return;   // SKU 를 넣을 때 같이 읽는다
     if (what === 'addSku') {
-      const name = hit.value;
-      if (!name || skuOf(name)) return;
-      plan.skus.push({ name, category: categoryOf(name), brand: false, budget: 0 });
+      const name = String(hit.value || '').trim().replace(/\s+/g, ' ');
+      if (!name) return;
+      if (skuOf(name)) { hit.value = ''; window.alert(`${name} 은(는) 이미 넣어 두었습니다.`); return; }
+      const known = ALL_SKUS.indexOf(name) >= 0;
+      const catBox = budgetPlanView.querySelector('[data-bg="addSkuCat"]');
+      const typedCat = String((catBox && catBox.value) || '').trim().replace(/\s+/g, ' ');
+      const memo = skuItemList().find((one) => one.name === name);
+      const category = known ? categoryOf(name) : (typedCat || (memo && memo.category) || '기타');
+      plan.skus.push({ name, category, brand: false, budget: 0 });
+      if (!known) skuItemRemember(name, category);
       render();
       save();
       return;
@@ -20769,7 +20812,7 @@ if (budgetPlanView) {
         one.category = hit.value;
         // 카테고리를 바꿨는데 고른 SKU 가 그 안에 없으면 비운다
         const list = one.category
-          ? (SKU_TREE.find(([name]) => name === one.category) || ['', []])[1] : [];
+          ? (skuTree().find(([name]) => name === one.category) || ['', []])[1] : [];
         if (one.category && list.indexOf(one.sku) < 0) one.sku = '';
       } else if (what === 'fixedSku') {
         one.sku = hit.value;
