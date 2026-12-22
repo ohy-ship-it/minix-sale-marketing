@@ -1577,7 +1577,7 @@ function weeklyDoneNotify_(week, part, name, grid) {
   }
 }
 
-// ── 주간미팅 작성 안내 (슬랙 · 매주 화요일 오전 11시) ─────────────────
+// ── 주간미팅 작성 안내 (슬랙 · 화 15시 · 수 11시 · @channel) ─────────────────
 // 작성완료 알림과 같은 웹훅(SLACK_WEBHOOK_WEEKLY)으로 보낸다 — 같은 채널에 뜬다.
 // 이번 주(월요일 시작) 줄이 이미 있으면 아직 안 쓴 사람도 함께 적는다.
 var WEEKLY_REMIND_FN = 'weeklyRemindRun';
@@ -1601,7 +1601,8 @@ function weeklyRemindText_() {
     leftText = weeklyLeftText_(weeklyRoster_(grid, week), '\n');
   } catch (ignore) { /* 못 읽어도 안내는 보낸다 */ }
 
-  return ':memo: *주간미팅 작성 안내*\n이번 주(' + fmt(start) + '~' + fmt(end) + ') 주간미팅을 작성해 주세요.'
+  // 맨 앞에 @channel — 채널 전체 인원에게 알림이 가게 (12/22 요청)
+  return '<!channel> :memo: *주간미팅 작성 안내*\n이번 주(' + fmt(start) + '~' + fmt(end) + ') 주간미팅을 작성해 주세요.'
     + (leftText ? '\n' + leftText : '')
     + '\n<' + WEEKLY_REMIND_URL + '|주간미팅 작성 열기>';
 }
@@ -3159,7 +3160,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/17-1';
+var META_MAKE_BUILD = '12/22-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
