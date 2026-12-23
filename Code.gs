@@ -3166,7 +3166,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/22-3';
+var META_MAKE_BUILD = '12/23-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
@@ -10952,6 +10952,7 @@ function budgetTrend_(payload) {
       if (!rows.length) return;
 
       rows.forEach(function (row) {
+        if (row.off) return;   // 월별 예산에서 「예산 미포함」 을 켠 줄은 안 센다 (12/23)
         var name = String(row.channel || '').trim() || '(판매채널 없음)';
         var key = month + '|' + name;
         if (!cells[key]) {

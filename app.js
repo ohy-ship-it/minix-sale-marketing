@@ -18879,16 +18879,21 @@ if (budgetPlanView) {
   const rowBrand = (row) => Number(row.brand) || 0;
   // 프로모션 표에 적어 보일 금액. 체크를 켜야만 브검비가 얹힌다.
   const rowShown = (row) => rowCost(row) + (withBrand ? rowBrand(row) : 0);
+  // 줄에 적어 보일 금액 — 예산 미포함 줄도 금액은 그대로 보여 준다 (합계에만 안 들어간다)
+  const rowShownRaw = (row) => rowCostRaw(row) + (withBrand ? rowBrand(row) : 0);
   // 브검비 칸을 보여 줄까 — 고치는 중이면 늘, 보기일 때는 적어 둔 줄이 있을 때만.
   const hasBrand = (name) => editing || rowsOf(name).some((row) => (Number(row.brand) || 0) > 0);
 
   // 광고비는 목표수량 × 목표 CPS 로 센다. 그 줄에 금액을 직접 적어 두었으면 그 값이 이긴다
   // (정액 상품 · 협찬비처럼 수량으로 안 떨어지는 줄이 있다). 브검비는 어느 쪽이든 더한다.
   const rowManual = (row) => (Number(row.cost) || 0) > 0;
-  const rowCost = (row) => {
+  const rowCostRaw = (row) => {
     const base = rowManual(row) ? Number(row.cost) : (Number(row.goal) || 0) * (Number(row.cps) || 0);
     return base;   // 브검비는 안 더한다 (고정비에 이미 있다)
   };
+  // 「예산 미포함」 을 켠 줄은 예산 · 예정 · 실사용 어느 합계에도 안 들어간다 (12/23)
+  const rowOff = (row) => Boolean(row && row.off);
+  const rowCost = (row) => (rowOff(row) ? 0 : rowCostRaw(row));
   const rowsOf = (name) => plan.rows.filter((row) => row.sku === name);
 
   // 한 SKU 의 숫자 둘.
@@ -18902,9 +18907,9 @@ if (budgetPlanView) {
        끝난 행사는 쓴 돈이 정해졌으니 계획한 금액보다 그게 맞는 '예정' 이다.
        (총 예정 · 카테고리별 총 예정 · SKU 판의 '아직 안 짠 돈' 이 다 이 값을 쓴다) */
     const planned = rows.reduce((sum, row) => sum + rowPlanned(row), 0);   // 브검 없는 금액
-    const brand = rows.reduce((sum, row) => sum + rowBrand(row), 0);
+    const brand = rows.reduce((sum, row) => sum + (rowOff(row) ? 0 : rowBrand(row)), 0);
     const shown = rows.reduce((sum, row) => sum + rowShown(row), 0);    // 지금 보는 기준
-    const goal = rows.reduce((sum, row) => sum + (Number(row.goal) || 0), 0);
+    const goal = rows.reduce((sum, row) => sum + (rowOff(row) ? 0 : (Number(row.goal) || 0)), 0);
     // 완료 = 실사용비를 적은 줄. 돈이 나갔으면 그 프로모션은 끝난 것으로 본다.
     const done = rows.filter((row) => rowUsed(row) > 0).length;
     const used = rows.reduce((sum, row) => sum + rowUsed(row), 0);
@@ -18922,7 +18927,7 @@ if (budgetPlanView) {
   };
 
   // 실사용비 — 줄마다 손으로 적는다.
-  const rowUsed = (row) => Number(row.used) || 0;
+  const rowUsed = (row) => (rowOff(row) ? 0 : (Number(row.used) || 0));
   // 예정에 넣을 금액 — 실사용비가 있으면 그 값, 없으면 광고비 (수기 금액 · 없으면 CPS × 목표수량)
   const rowPlanned = (row) => (rowUsed(row) > 0 ? rowUsed(row) : rowCost(row));
   const skuUsed = (name) => rowsOf(name).reduce((sum, row) => sum + rowUsed(row), 0);
@@ -19698,18 +19703,20 @@ if (budgetPlanView) {
   };
 
   const eventRow = (row) => {
-    const cost = rowShown(row);
+    const cost = rowShownRaw(row);
+    const off = rowOff(row);
+    const offTag = off ? '<span class="bg-off-tag" title="이 줄은 예산 합계에 안 들어갑니다">예산 미포함</span>' : '';
     const id = escape(row.id);
     const span = row.since || row.until
       ? `${escape(row.since || '')} ~ ${escape(row.until || '')}` : dash;
     // 보기일 때는 값만, 고치는 중일 때만 칸을 연다
     const paid = Number(row.used) || 0;
     if (!editing) {
-      return `<tr>
+      return `<tr${off ? ' class="is-off"' : ''}>
         <td>${escape(row.group || '') || dash}</td>
         <td>${escape(row.kind || '') || dash}</td>
         <td class="perf-name"><span>${escape(row.channel || '') || dash}</span></td>
-        <td class="bg-event">${escape(row.event || '') || dash}${promoTieMark(row)}</td>
+        <td class="bg-event">${escape(row.event || '') || dash}${promoTieMark(row)}${offTag}</td>
         <td class="bg-live">${escape(row.live || '') || dash}</td>
         <td class="bg-span">${span}</td>
         <td class="perf-num">${row.goal ? num(row.goal) : dash}</td>
@@ -19723,7 +19730,7 @@ if (budgetPlanView) {
         <td class="perf-num bg-used">${paid ? won(paid) : dash}</td>
       </tr>`;
     }
-    return `<tr data-line="${id}">
+    return `<tr data-line="${id}"${off ? ' class="is-off"' : ''}>
       <td class="bg-grip"><span draggable="true" data-bg="grip" data-row="${id}"
         title="끌어서 차례를 바꿉니다"><i data-lucide="grip-vertical"></i></span></td>
       <td><input list="${GROUP_LIST}" class="bg-group" data-bg="group" data-row="${id}"
@@ -19740,7 +19747,8 @@ if (budgetPlanView) {
             data-bg="promoPick" data-row="${id}" title="미닉스 행사 고르기"><i data-lucide="chevron-${promos.open === row.id ? 'up' : 'down'}"></i></button>
         </span>
         ${promos.open === row.id ? `<div class="setup-combo-list">${promoInner(row)}</div>` : ''}
-      </span></td>
+      </span><label class="bg-off" title="켜면 이 줄의 광고비 · 실사용비가 예산 합계에 안 들어갑니다">
+        <input type="checkbox" data-bg="off" data-row="${id}"${off ? ' checked' : ''}>예산 미포함</label></td>
       <td class="bg-live"><input type="date" data-bg="live" data-row="${id}" value="${escape(row.live || '')}"></td>
       <td class="bg-span"><input type="date" data-bg="since" data-row="${id}" value="${escape(row.since || '')}"><i>~</i><input type="date" data-bg="until" data-row="${id}" value="${escape(row.until || '')}"></td>
       <td class="perf-num"><input type="text" class="bg-num" data-bg="goal" data-row="${id}" value="${escape(row.goal ? commaNum(row.goal) : '')}" placeholder="0"></td>
@@ -20255,7 +20263,7 @@ if (budgetPlanView) {
     plan.skus.forEach((sku, at) => {
       const sum = skuSum(sku.name);
       rowsOf(sku.name).forEach((row) => {
-        const cost = rowShown(row);
+        const cost = rowShownRaw(row);
         // 광고비 칸은 이제 적을 수 있는 칸이다. 수기로 안 적은 줄에는 셈한 값을
         // **적어 넣지 않고 흐린 글씨(placeholder)로** 보여 준다 — 값을 넣어 버리면
         // 사람이 적은 것과 셈한 것을 가릴 수 없다.
@@ -20835,6 +20843,14 @@ if (budgetPlanView) {
     }
     if (what === 'month') { month = hit.value; load(); return; }
     if (what === 'withBrand') { withBrand = hit.checked; render(); return; }
+    if (what === 'off') {                       // 예산 미포함 — 켠 줄은 합계에서 뺀다
+      const one = plan.rows.find((row) => row.id === hit.dataset.row);
+      if (!one) return;
+      if (hit.checked) one.off = true; else delete one.off;
+      render();
+      save();
+      return;
+    }
     if (what === 'addSkuCat') return;   // SKU 를 넣을 때 같이 읽는다
     if (what === 'addSku') {
       const name = String(hit.value || '').trim().replace(/\s+/g, ' ');

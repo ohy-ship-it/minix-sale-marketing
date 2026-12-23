@@ -2402,3 +2402,9 @@ html.is-gfa-stale,html.is-gfa-stale body{overflow:hidden}
 .wk-live li[data-depth="3"],.wk-read li[data-depth="3"]{--wk-depth:3;list-style-type:disc}
 .wk-live li[data-depth="4"],.wk-read li[data-depth="4"]{--wk-depth:4;list-style-type:circle}
 .wk-live li.wk-box[data-depth],.wk-read li.wk-box[data-depth]{list-style:none}
+/* 월별 예산 — 「예산 미포함」 줄: 금액은 보이되 흐리게, 합계에는 안 들어간다 */
+.bg-off{display:flex;width:max-content;align-items:center;gap:4px;margin-top:4px;font-size:11px;font-weight:600;color:#8c8c85;cursor:pointer;white-space:nowrap}
+.bg-off input{margin:0;width:12px;height:12px}
+tr.is-off .bg-off{color:#c9302c}
+tr.is-off .bg-cost,tr.is-off .bg-used,tr.is-off .bg-used-cell input,tr.is-off .bg-cost input{color:#b6b5ae;text-decoration:line-through}
+.bg-off-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#faeceb;color:#c9302c;font-size:10px;font-weight:700;vertical-align:middle}
