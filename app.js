@@ -18903,8 +18903,8 @@ if (budgetPlanView) {
 
   const skuSum = (name) => {
     const rows = rowsOf(name);
-    /* 예정은 **줄마다 실사용비가 이긴다** — 적어 뒀으면 실사용비, 비어 있으면 광고비.
-       끝난 행사는 쓴 돈이 정해졌으니 계획한 금액보다 그게 맞는 '예정' 이다.
+    /* 예정은 **광고비만** 센다 (12/23 — 실사용비를 적어도 예정은 계획한 광고비 그대로).
+       전에는 실사용비가 이겼는데, 예정과 사용이 섞여 계획이 얼마였는지 알 수 없었다.
        (총 예정 · 카테고리별 총 예정 · SKU 판의 '아직 안 짠 돈' 이 다 이 값을 쓴다) */
     const planned = rows.reduce((sum, row) => sum + rowPlanned(row), 0);   // 브검 없는 금액
     const brand = rows.reduce((sum, row) => sum + (rowOff(row) ? 0 : rowBrand(row)), 0);
@@ -18928,8 +18928,8 @@ if (budgetPlanView) {
 
   // 실사용비 — 줄마다 손으로 적는다.
   const rowUsed = (row) => (rowOff(row) ? 0 : (Number(row.used) || 0));
-  // 예정에 넣을 금액 — 실사용비가 있으면 그 값, 없으면 광고비 (수기 금액 · 없으면 CPS × 목표수량)
-  const rowPlanned = (row) => (rowUsed(row) > 0 ? rowUsed(row) : rowCost(row));
+  // 예정에 넣을 금액 — 실사용비와 상관없이 광고비
+  const rowPlanned = (row) => rowCost(row);   // 광고비 (수기 금액 · 없으면 CPS × 목표수량)
   const skuUsed = (name) => rowsOf(name).reduce((sum, row) => sum + rowUsed(row), 0);
 
   // 맨 위 총 예산은 SKU 예산의 합이다 (더는 위에서 따로 적지 않는다).
@@ -19091,7 +19091,7 @@ if (budgetPlanView) {
       <div class="bg-stats">
         ${statBox('총 목표수량', one.goal ? `${num(one.goal)}대` : '—', '')}
         ${statBox('총 예산', eok(one.budget), one.budget ? won(one.budget) : '')}
-        ${statBox('총 예정', eok(one.planned), '프로모션(실사용비 · 없으면 광고비) + 고정비 · 프로젝트비용',
+        ${statBox('총 예정', eok(one.planned), '프로모션 광고비 + 고정비 · 프로젝트비용 사용예정',
     one.budget && one.planned > one.budget ? 'is-over' : '')}
         ${statBox('총 사용', one.used === null ? '—' : eok(one.used),
     one.used === null ? '아직 안 받았습니다' : '실제 광고비')}
