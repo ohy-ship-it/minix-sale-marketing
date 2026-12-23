@@ -18980,7 +18980,8 @@ if (budgetPlanView) {
     // 사용 = 프로모션 줄에 적은 실사용비 + 고정비 · 프로젝트비용 실사용비
     const used = plan.skus.reduce((all, one) => all + skuUsed(one.name), 0) + fixed.used;
     const known = used > 0;
-    const left = sum - used;
+    const left = sum - used;                // 사용잔여 = 예산 − 쓴 돈
+    const free = sum - used - made;         // 총잔여 = 예산 − 쓴 돈 − 앞으로 쓸 돈 (12/23)
     return `<div class="tool-card bg-hero">
       <div class="bg-hero-head">
         <h3>퍼포먼스 ${escape(month.slice(2, 4))}년 ${escape(String(Number(month.slice(5, 7))))}월 총 예산</h3>
@@ -18992,14 +18993,15 @@ if (budgetPlanView) {
         ${statBox('총 예정', eok(made), made ? won(made) : '아직 안 짰습니다',
     sum && made > sum ? 'is-over' : '')}
         ${statBox('총 사용', known ? eok(used) : '—', known ? won(used) : '사용액을 아직 안 받았습니다')}
-        ${statBox('총 잔여', known ? eok(left) : '—', known ? won(left) : '', known && left < 0 ? 'is-over' : '')}
+        ${statBox('사용 잔여', known ? eok(left) : '—', known ? `${won(left)} · 예산 − 사용` : '', known && left < 0 ? 'is-over' : '')}
+        ${statBox('총 잔여', sum ? eok(free) : '—', sum ? `${won(free)} · 사용 잔여 − 총 예정` : '', sum && free < 0 ? 'is-over' : '')}
         ${statBox('사용(%)', known ? pct(used, sum) : '—', '사용 ÷ 예산')}
-        ${statBox('잔여(%)', known ? pct(left, sum) : '—', '예산 − 사용')}
+        ${statBox('잔여(%)', sum ? pct(free, sum) : '—', '총 잔여 ÷ 예산')}
       </div>
-      <p class="bg-line bg-hero-line${sum && made > sum ? ' is-over' : ''}">${!sum || !made ? ''
-    : `프로모션 · 고정비 · 프로젝트비용으로 짜 둔 금액은 <b>${eok(made)}</b> 입니다 — ${made > sum
-      ? `SKU 예산 합보다 <b>${eok(made - sum)}</b> 많습니다.`
-      : made === sum ? '예산과 딱 맞습니다.' : `아직 <b>${eok(sum - made)}</b> 안 짰습니다.`}`}</p>
+      <p class="bg-line bg-hero-line${sum && free < 0 ? ' is-over' : ''}">${!sum || (!made && !used) ? ''
+    : `쓴 돈 <b>${eok(used)}</b> + 앞으로 쓸 돈 <b>${eok(made)}</b> — ${free < 0
+      ? `SKU 예산 합보다 <b>${eok(-free)}</b> 많습니다.`
+      : free === 0 ? '예산과 딱 맞습니다.' : `아직 <b>${eok(free)}</b> 안 짰습니다.`}`}</p>
     </div>`;
   };
 
