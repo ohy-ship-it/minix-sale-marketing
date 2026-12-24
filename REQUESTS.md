@@ -3160,3 +3160,4 @@ Apps Script 의 **시간 트리거**로 합니다. 사람이 [구글시트 받�
 - Code.gs: 퍼포먼스일정 저장(schedulePut) 때마다 수급일자 있는 카드를 미닉스 `POST /api/ad-setting-schedule` 로 밀어 넣음 (매체결과 밀어넣기와 같은 열쇠 MEDIA_PUSH_KEY). 수동: action `schedulePushMinix`.
 - 실데이터 시험(11/15 이후 행사): 14건 매칭 (이름이 전혀 안 닮은 건 버림).
 - 할 일(사람): 미닉스 PR 머지 → Code.gs 붙여 저장 · 웹앱 새 버전 배포 → (Claude) schedulePushMinix 한 번 실행해 처음 채우기.
+- 완료(12/24): 미닉스 PR #1597 머지 · 웹앱 12/24-1 배포 확인 → schedulePushMinix 실행, 카드 40장 전송 · 40장 저장.
