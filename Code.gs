@@ -1248,6 +1248,33 @@ function schedGet_() {
 // 화면이 가진 목록 전체를 그대로 받아 시트를 그 모양으로 맞춘다 (차례까지 그대로).
 // 날짜는 글자로 넣는다 — 시트가 날짜로 바꿔 두면 읽을 때 naverDay_ 가 다시 펴 준다.
 function schedPut_(payload) {
+  var result = schedPutCore_(payload);
+  // 저장이 끝나면 미닉스 워크스페이스(행사 리스트 '광고세팅일정' 칸)에도 수급일자를 넘긴다.
+  // 넘기기가 실패해도 저장은 이미 됐다 — 화면에는 저장 성공으로 두고 까닭만 붙인다.
+  try { result.minix = schedPushMinix_(); } catch (error) { result.minixError = String(error.message || error); }
+  return result;
+}
+
+/* 퍼포먼스일정 → 미닉스 워크스페이스 (12/24)
+   미닉스 행사 리스트의 '광고세팅일정' 칸이 이 카드들의 **수급일자**를 보여 준다.
+   짝짓기(판매채널 · 행사명 · 날짜로 얼추)는 미닉스 화면이 한다 — 여기서는 수급일자가 있는
+   카드만 가볍게 추려 보낸다. 열쇠 · 주소는 매체결과 밀어넣기와 같은 길(myPagesCall_). */
+function schedPushMinix_() {
+  var rows = schedGet_().rows.filter(function (one) {
+    return one.supply && one.supply.start && String(one.name || '').trim();
+  }).map(function (one) {
+    return {
+      id: one.id, name: one.name, channel: one.channel, sku: one.sku,
+      start: (one.date && one.date.start) || '', end: (one.date && one.date.end) || '',
+      supply: { start: one.supply.start, end: one.supply.end || '' },
+      done: !!one.done
+    };
+  });
+  var got = myPagesCall_('post', '/api/ad-setting-schedule', { rows: rows, at: new Date().toISOString() });
+  return { ok: true, sent: rows.length, stored: (got && got.count) || 0 };
+}
+
+function schedPutCore_(payload) {
   var rows = (payload && payload.rows) || [];
   if (!rows.length && !(payload && payload.allowEmpty)) {
     throw new Error('빈 목록으로는 덮어쓰지 않습니다 (실수로 다 지우는 것을 막습니다).');
@@ -2700,6 +2727,7 @@ function handleAction_(payload) {
     if (payload.action === 'weeksPut') return weeksPut_(payload);
     if (payload.action === 'scheduleGet') return schedGet_();
     if (payload.action === 'schedulePut') return schedPut_(payload);
+    if (payload.action === 'schedulePushMinix') return schedPushMinix_();
     if (payload.action === 'phaseGet') return phaseGet_();
     if (payload.action === 'phasePut') return phasePut_(payload);
     if (payload.action === 'weeklyGet') return weeklyGet_();
@@ -3166,7 +3194,7 @@ function metaGraphRetry_(call) {
 }
 
 // 광고세트 만들기 코드의 판 — 고칠 때마다 올린다 (오류 문구에 찍혀 배포 여부를 알 수 있다)
-var META_MAKE_BUILD = '12/23-1';
+var META_MAKE_BUILD = '12/24-1';
 
 // 카탈로그 광고세트인가 (제품 세트 · 카탈로그 번호가 붙어 있으면)
 function metaHasCatalog_(one) {
