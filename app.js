@@ -16622,6 +16622,26 @@ if (eventReport) {
     return out;
   };
 
+  /* 단계마다 물을 광고그룹 — 사전 · 당일 · 사후를 **그 단계의 기간으로 따로** 묻는다.
+     같은 광고그룹이 여러 단계에 걸쳐 돌아도 단계마다 그 기간에 쓴 돈만 오므로,
+     소재를 단계별로 갈라 볼 수 있다. 단계 기간이 비어 있으면 전체 기간(rangeFor)을 쓴다. */
+  const phaseSpotsOf = (promo, range) => {
+    const out = [];
+    phasePacks(promo).forEach((pack) => {
+      const since = pack.since || range.since;
+      const until = pack.until || range.until;
+      (pack.rows || []).forEach((row) => {
+        if (!row.account || !row.id) return;
+        const mark = `${pack.name}|${row.source}|${row.account}|${row.id}`;
+        if (out.some((one) => one.mark === mark)) return;
+        out.push({ mark: mark, phase: pack.name, since: since, until: until,
+          source: row.source, sourceName: row.sourceName,
+          account: row.account, adset: row.id, name: row.adset });
+      });
+    });
+    return out;
+  };
+
   /* 물어볼 기간. 붙인 파일이 덮는 기간을 통째로 감싼다.
      파일에 기간이 안 적혀 있으면 월별 예산의 광고기간을 쓴다. */
   const rangeFor = (promo, row) => {
@@ -16677,14 +16697,15 @@ if (eventReport) {
 
     /* 매체 · 계정으로 묶는다. 묶음 하나가 요청 하나다 — 브라우저가 한꺼번에 던지므로
        기다림은 묶음들의 합이 아니라 **가장 느린 하나**다. */
+    const jobs = phaseSpotsOf(promo, range);
     const packs = [];
     const where = {};
-    spots.forEach((one) => {
-      const mark = `${one.source}|${one.account}`;
+    jobs.forEach((one) => {
+      const mark = `${one.source}|${one.account}|${one.phase}`;   // 단계마다 기간이 달라 따로 묻는다
       if (where[mark] === undefined) {
         where[mark] = packs.length;
         packs.push({ source: one.source, sourceName: one.sourceName,
-          account: one.account, adsets: [] });
+          account: one.account, phase: one.phase, since: one.since, until: one.until, adsets: [] });
       }
       packs[where[mark]].adsets.push(one.adset);
     });
@@ -16710,11 +16731,11 @@ if (eventReport) {
     };
 
     packs.forEach((pack, at) => askSheet({ action: 'manyCreatives',
-      since: range.since, until: range.until, refresh: !!again,
+      since: pack.since, until: pack.until, refresh: !!again,
       jobs: pack.adsets.map((id) => ({ source: pack.source, sourceName: pack.sourceName,
         account: pack.account, adset: id })) })
       .then((body) => {
-        (body.rows || []).forEach((one) => rows.push(one));
+        (body.rows || []).forEach((one) => rows.push({ ...one, phase: pack.phase }));
         (body.notes || []).forEach((one) => notes.push(one));
       })
       .catch((reason) => {
@@ -16727,18 +16748,18 @@ if (eventReport) {
         delete waits[at];
         /* 시트가 아직 옛 판이면 이 길을 모른다. 다 돌아온 뒤 예전처럼 하나씩 묻는다 —
            느릴 뿐 답은 같다. 배포하고 나면 저절로 빠른 길로 간다. */
-        if (!left && old) { askOneByOne(promo, spots, range, done); return; }
+        if (!left && old) { askOneByOne(promo, jobs, done); return; }
         paint();
       }));
   };
 
   /* 옛 길 — 광고그룹마다 하나씩 묻는다. 시트를 새 판으로 배포하기 전까지의 길이다. */
-  const askOneByOne = (promo, spots, range, done) => {
+  const askOneByOne = (promo, jobs, done) => {
     const notes = ['시트가 아직 옛 판이라 광고그룹마다 따로 물었습니다 —'
       + ' Apps Script 를 새 버전으로 다시 배포하면 한 번에 받아 훨씬 빠릅니다.'];
-    Promise.all(spots.map((one) => askSheet({ action: `${one.source}Creatives`,
-      account: one.account, adset: one.adset, since: range.since, until: range.until })
-      .then((found) => (found.creatives || []).map((each) => ({ ...each, sourceName: one.sourceName })))
+    Promise.all(jobs.map((one) => askSheet({ action: `${one.source}Creatives`,
+      account: one.account, adset: one.adset, since: one.since, until: one.until })
+      .then((found) => (found.creatives || []).map((each) => ({ ...each, sourceName: one.sourceName, phase: one.phase })))
       .catch((reason) => {
         notes.push(`${one.sourceName} · ${one.name} — ${reason.message}`);
         return [];
@@ -16774,6 +16795,31 @@ if (eventReport) {
       ? (Number(one.revenue) || 0) / Number(one.spend) : 0)],
   ];
   let adsSort = 'spend';
+  /* 단계 고르개 — 전체 · 사전 · 당일 · 사후. 전체는 같은 소재를 단계 넘어 더해 한 장으로 보인다. */
+  let adsPhase = '전체';
+  const AD_SUMS = ['spend', 'impressions', 'clicks', 'linkClicks', 'purchase', 'revenue'];
+  const adsMerged = (rows) => {
+    const out = [];
+    const where = {};
+    rows.forEach((one) => {
+      const mark = `${one.sourceName || ''}|${one.id || one.name || ''}`;
+      if (where[mark] === undefined) {
+        where[mark] = out.length;
+        out.push({ ...one, phases: one.phase ? [one.phase] : [] });
+        return;
+      }
+      const into = out[where[mark]];
+      AD_SUMS.forEach((key) => {
+        if (one[key] !== undefined && one[key] !== null && one[key] !== '') {
+          into[key] = (Number(into[key]) || 0) + (Number(one[key]) || 0);
+        }
+      });
+      if (!into.thumbnail && one.thumbnail) into.thumbnail = one.thumbnail;
+      if (!into.video && one.video) into.video = one.video;
+      if (one.phase && into.phases.indexOf(one.phase) < 0) into.phases.push(one.phase);
+    });
+    return out;
+  };
 
   /* ── 얼마나 남았나 ──────────────────────────────────────────────
      매체마다 걸리는 시간이 아주 다르다 — 메타는 몇 초, 브랜드검색은 서른 초가 넘는다.
@@ -16853,17 +16899,32 @@ if (eventReport) {
       : '';
     if (pack.status === 'loading' && !pack.rows.length) return waiting;
     const pick = AD_SORTS.filter((one) => one[0] === adsSort)[0] || AD_SORTS[2];
-    const shown = pack.rows.slice()
-      .sort((a, b) => pick[2](b) - pick[2](a)).slice(0, 36);
+    const phaseNames = pack.rows.map((one) => one.phase).filter((one, at, all) => one && all.indexOf(one) === at)
+      .sort((a, b) => {
+        const one = PHASE_ORDER.indexOf(a);
+        const two = PHASE_ORDER.indexOf(b);
+        return (one < 0 ? 99 : one) - (two < 0 ? 99 : two);
+      });
+    const phaseNow = phaseNames.indexOf(adsPhase) >= 0 ? adsPhase : '전체';
+    const pool = phaseNow === '전체' ? adsMerged(pack.rows)
+      : pack.rows.filter((one) => one.phase === phaseNow).map((one) => ({ ...one, phases: [one.phase] }));
+    const shown = pool.sort((a, b) => pick[2](b) - pick[2](a)).slice(0, 36);
+    const phaseBar = phaseNames.length > 1 || (phaseNames.length === 1 && phaseNames[0] !== '(단계 없음)')
+      ? `<div class="er-sorts er-phases"><small>단계</small>
+        ${['전체'].concat(phaseNames).map((name) => {
+    const many = name === '전체' ? adsMerged(pack.rows).length : pack.rows.filter((one) => one.phase === name).length;
+    return `<button type="button" data-er="adphase" data-phase="${escape(name)}"
+          class="${name === phaseNow ? 'is-on' : ''}">${escape(name)} <em>${num(many)}</em></button>`;
+  }).join('')}</div>` : '';
     const notes = waiting
       + pack.notes.map((one) => `<p class="perf-note bg-note-bad">${escape(one)}</p>`).join('');
     if (!shown.length) {
-      return `${notes}<p class="perf-note">받아 온 소재가 없습니다 (그 기간에 돈 소재가 없거나, 매체가 소재를 주지 않습니다).</p>`;
+      return `${notes}${phaseBar}<p class="perf-note">받아 온 소재가 없습니다 (그 기간에 돈 소재가 없거나, 매체가 소재를 주지 않습니다).</p>`;
     }
     const bar = `<div class="er-sorts"><small>차례</small>
       ${AD_SORTS.map(([key, name]) => `<button type="button" data-er="adsort" data-sort="${key}"
         class="${key === adsSort ? 'is-on' : ''}">${escape(name)}</button>`).join('')}</div>`;
-    return `${notes}${bar}<div class="tr-cuts">${shown.map((one) => {
+    return `${notes}${phaseBar}${bar}<div class="tr-cuts">${shown.map((one) => {
     const link = adLink(one);
     const video = adVideo(one);
     const shot = one.thumbnail ? `<img src="${escape(one.thumbnail)}" alt="" loading="lazy">`
@@ -16874,7 +16935,8 @@ if (eventReport) {
         ${video ? '<span class="tr-cut-play"><i data-lucide="play"></i>영상</span>' : ''}</a>` : shot}
       <figcaption>
         <b>${escape(one.name || one.id)}</b>
-        <small>${escape(one.sourceName || '')}</small>
+        <small>${escape(one.sourceName || '')}${(one.phases || []).length && phaseBar
+    ? ` · <span class="er-ad-phase">${escape(one.phases.join(' · '))}</span>` : ''}</small>
         <em>${money(one.spend)} · 전환 ${one.purchase ? num(one.purchase) : 0}
           · ROAS ${one.spend ? perfRoas(ratio(one.revenue, one.spend) || 0) : dash}</em>
         <em class="tr-cut-more">노출 ${one.impressions ? num(one.impressions) : dash}
@@ -18445,6 +18507,11 @@ ${fresh ? '' : ' · <b>담아 둔 판</b>을 먼저 보여 드리고 있습니�
     if (what === 'budget') {
       // 고치는 곳으로 보낸다 (이 화면에는 예산을 고치는 칸이 없다)
       document.querySelector('[data-view="월별 예산"]')?.click();
+      return;
+    }
+    if (what === 'adphase') {
+      adsPhase = hit.dataset.phase || '전체';
+      render();   // 받아 둔 것을 단계로 거르기만 한다 (매체에 다시 묻지 않는다)
       return;
     }
     if (what === 'adsort') {
